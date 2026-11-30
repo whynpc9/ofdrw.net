@@ -158,6 +158,7 @@ internal static partial class Cli
                 var text = tag.Payload.ToString(SaveOptions.DisableFormatting);
                 truncated = text.Length > MaxTagPayloadCharacters;
                 payloadXml = truncated ? text.Substring(0, MaxTagPayloadCharacters) : text;
+                var segments = new Dictionary<XElement, string>();
                 foreach (var reference in payloadRoot.DescendantsAndSelf().Where(node => node.Name.LocalName == "ObjectRef"))
                 {
                     token.ThrowIfCancellationRequested();
@@ -175,7 +176,7 @@ internal static partial class Cli
                     }
                     refs.Add(new JsonObject
                     {
-                        ["tag"] = TagPath(reference),
+                        ["tag"] = TagPath(reference, segments),
                         ["pageRef"] = pageRef,
                         ["objectId"] = objectId,
                         ["page"] = pageIndex + 1,
@@ -392,13 +393,25 @@ internal static partial class Cli
     }
 
     // A readable path from the payload root to an ObjectRef, for example "Record/Diagnosis[2]/ObjectRef".
-    private static string TagPath(XElement reference)
+    // Segments are cached per payload: each parent's same-named children are numbered once, so the cost stays linear
+    // in the payload however many references share a parent.
+    internal static string TagPath(XElement reference, Dictionary<XElement, string> segments)
     {
         var parts = new List<string>();
         for (var node = reference.Parent; node is not null; node = node.Parent)
         {
-            var siblings = node.Parent?.Elements(node.Name).ToList();
-            parts.Add(siblings is { Count: > 1 } ? $"{node.Name.LocalName}[{siblings.IndexOf(node) + 1}]" : node.Name.LocalName);
+            if (!segments.TryGetValue(node, out var segment))
+            {
+                if (node.Parent is null) segments[node] = segment = node.Name.LocalName;
+                else
+                {
+                    var siblings = node.Parent.Elements(node.Name).ToList();
+                    for (var i = 0; i < siblings.Count; i++)
+                        segments[siblings[i]] = siblings.Count > 1 ? $"{siblings[i].Name.LocalName}[{i + 1}]" : siblings[i].Name.LocalName;
+                    segment = segments[node];
+                }
+            }
+            parts.Add(segment);
         }
         parts.Reverse();
         parts.Add(reference.Name.LocalName);

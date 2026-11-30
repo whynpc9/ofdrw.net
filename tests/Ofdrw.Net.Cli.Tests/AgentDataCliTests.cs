@@ -88,6 +88,17 @@ public sealed class AgentDataCliTests : IDisposable
     public void ShellWord_QuotesFileControlledIds(string id, string expected) => Assert.Equal(expected, global::Cli.ShellWord(id));
 
     [Fact]
+    public void TagPath_NumbersRepeatedSiblingsFromOneSharedCache()
+    {
+        var root = XElement.Parse("<Record><Item><ObjectRef>1</ObjectRef></Item><Note/><Item><ObjectRef>2</ObjectRef></Item>" +
+            "<Item><Sub><ObjectRef>3</ObjectRef></Sub></Item><Single><ObjectRef>4</ObjectRef></Single></Record>");
+        var segments = new Dictionary<XElement, string>();
+
+        Assert.Equal(new[] { "Record/Item[1]/ObjectRef", "Record/Item[2]/ObjectRef", "Record/Item[3]/Sub/ObjectRef", "Record/Single/ObjectRef" },
+            root.Descendants("ObjectRef").Select(reference => global::Cli.TagPath(reference, segments)));
+    }
+
+    [Fact]
     public async Task ExtractTextJson_CarriesObjectIdsMatchingThePage()
     {
         var path = await MedicalRecord();
