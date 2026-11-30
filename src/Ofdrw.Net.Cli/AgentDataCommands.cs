@@ -45,7 +45,7 @@ internal static partial class Cli
         var next = new JsonArray();
         if (tags.Count > 0) next.Add("ofdrw tags <input> --json" + DocumentSuffix(documentIndex));
         foreach (var attachment in machineReadableAttachments.Where(attachment => !string.IsNullOrEmpty(attachment.Id)).Take(20))
-            next.Add($"ofdrw attachments extract <input> --id {attachment.Id} --output -" + DocumentSuffix(documentIndex));
+            next.Add($"ofdrw attachments extract <input> --id {ShellWord(attachment.Id!)} --output -" + DocumentSuffix(documentIndex));
         next.Add("ofdrw extract-text <input> --json" + DocumentSuffix(documentIndex));
         if (isOfdH) next.Add("ofdrw medical assess <input> --json");
         if (signatureCount > 0) next.Add("ofdrw verify-signatures --input <input>");
@@ -141,6 +141,10 @@ internal static partial class Cli
         var textByObject = objects.Where(item => item.ObjectId is not null)
             .GroupBy(item => (item.PageIndex, item.ObjectId!))
             .ToDictionary(group => group.Key, group => string.Concat(group.Select(item => item.Text)));
+        // For ObjectRef without PageRef: the single (page, text) an ID names, or null when it names several pages.
+        var byObjectId = new Dictionary<string, (int PageIndex, string Text)?>(StringComparer.Ordinal);
+        foreach (var pair in textByObject)
+            byObjectId[pair.Key.Item2] = byObjectId.ContainsKey(pair.Key.Item2) ? null : (pair.Key.PageIndex, pair.Value);
 
         var records = new JsonArray();
         var refCount = 0;
@@ -156,6 +160,7 @@ internal static partial class Cli
                 payloadXml = truncated ? text.Substring(0, MaxTagPayloadCharacters) : text;
                 foreach (var reference in payloadRoot.DescendantsAndSelf().Where(node => node.Name.LocalName == "ObjectRef"))
                 {
+                    token.ThrowIfCancellationRequested();
                     if (++refCount > MaxObjectRefs) throw new InvalidDataException($"More than {MaxObjectRefs} ObjectRef elements.");
                     var pageRef = reference.Attribute("PageRef")?.Value.Trim();
                     var objectId = reference.Value.Trim();
@@ -165,8 +170,8 @@ internal static partial class Cli
                     else if (pageRef is null)
                     {
                         // Without PageRef, IDs are unique within the document: accept exactly one match.
-                        var matches = textByObject.Where(pair => pair.Key.Item2 == objectId).ToArray();
-                        if (matches.Length == 1) { pageIndex = matches[0].Key.PageIndex; resolvedText = matches[0].Value; }
+                        if (byObjectId.TryGetValue(objectId, out var single) && single is { } match)
+                        { pageIndex = match.PageIndex; resolvedText = match.Text; }
                     }
                     refs.Add(new JsonObject
                     {
@@ -287,6 +292,13 @@ internal static partial class Cli
         var sha256 = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false)).ToLowerInvariant();
         return new JsonObject { ["fileName"] = Path.GetFileName(input), ["bytes"] = length, ["sha256"] = sha256 };
     }
+
+    // IDs come from the file: leave plain IDs as they are, single-quote anything else for a POSIX shell so suggested
+    // commands cannot carry command substitution or extra words.
+    internal static string ShellWord(string value) =>
+        value.Length > 0 && value.All(c => c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_' or '-' or '.' or ':')
+            ? value
+            : "'" + value.Replace("'", "'\\''") + "'";
 
     private static string DocumentSuffix(int documentIndex) =>
         documentIndex == 0 ? "" : " --document " + (documentIndex + 1).ToString(CultureInfo.InvariantCulture);

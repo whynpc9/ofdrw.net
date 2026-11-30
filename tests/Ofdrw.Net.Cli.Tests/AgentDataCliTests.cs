@@ -65,14 +65,27 @@ public sealed class AgentDataCliTests : IDisposable
         var tag = Assert.Single(json.RootElement.GetProperty("customTags").EnumerateArray());
         Assert.Contains("<Diagnosis>", tag.GetProperty("payloadXml").GetString());
         var refs = tag.GetProperty("objectRefs").EnumerateArray().ToArray();
-        Assert.Equal(2, refs.Length);
-        var bound = Assert.Single(refs, item => item.GetProperty("resolved").GetBoolean());
-        Assert.Equal("Record/Diagnosis/ObjectRef", bound.GetProperty("tag").GetString());
+        Assert.Equal(3, refs.Length);
+        var bound = Assert.Single(refs, item => item.GetProperty("tag").GetString() == "Record/Diagnosis/ObjectRef");
+        Assert.True(bound.GetProperty("resolved").GetBoolean());
         Assert.Equal(1, bound.GetProperty("page").GetInt32());
         Assert.Contains("Pneumonia", bound.GetProperty("text").GetString());
         var dangling = Assert.Single(refs, item => !item.GetProperty("resolved").GetBoolean());
         Assert.Equal("99999", dangling.GetProperty("objectId").GetString());
+        // Without PageRef the document-unique ID still resolves, through the object-ID index.
+        var unpaged = Assert.Single(refs, item => item.GetProperty("tag").GetString() == "Record/Summary/ObjectRef");
+        Assert.Equal(JsonValueKind.Null, unpaged.GetProperty("pageRef").ValueKind);
+        Assert.Equal(1, unpaged.GetProperty("page").GetInt32());
+        Assert.Equal(bound.GetProperty("text").GetString(), unpaged.GetProperty("text").GetString());
     }
+
+    [Theory]
+    [InlineData("Attachment_1", "Attachment_1")]
+    [InlineData("$(touch /tmp/x)", "'$(touch /tmp/x)'")]
+    [InlineData("a b", "'a b'")]
+    [InlineData("it's", "'it'\\''s'")]
+    [InlineData("", "''")]
+    public void ShellWord_QuotesFileControlledIds(string id, string expected) => Assert.Equal(expected, global::Cli.ShellWord(id));
 
     [Fact]
     public async Task ExtractTextJson_CarriesObjectIdsMatchingThePage()
@@ -190,7 +203,8 @@ public sealed class AgentDataCliTests : IDisposable
             $"<CustomTags xmlns='{ns.NamespaceName}'><CustomTag TypeID='HospitalEMR' NameSpace='{TagNamespace}'><FileLoc>Record.xml</FileLoc></CustomTag></CustomTags>");
         entries[directory + "/Tags/Record.xml"] = Encoding.UTF8.GetBytes(
             $"<Record xmlns='{TagNamespace}'><Diagnosis>Pneumonia<ObjectRef PageRef='{pageId}'>{diagnosis}</ObjectRef></Diagnosis>" +
-            $"<Ward>Respiratory<ObjectRef PageRef='{pageId}'>99999</ObjectRef></Ward></Record>");
+            $"<Ward>Respiratory<ObjectRef PageRef='{pageId}'>99999</ObjectRef></Ward>" +
+            $"<Summary><ObjectRef>{diagnosis}</ObjectRef></Summary></Record>");
 
         var path = Path.Combine(_directory, "record.ofd");
         await File.WriteAllBytesAsync(path, Zip(entries));
