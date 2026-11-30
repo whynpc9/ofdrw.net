@@ -140,6 +140,12 @@ public sealed class AgentDataCliTests : IDisposable
         Assert.NotEqual("Pass", summary.GetProperty("standardOutcome").GetString());
         Assert.Equal(summary.GetProperty("standardOutcome").GetString() == "Fail" ? 2 : 3, code);
         Assert.Contains(summary.GetProperty("passedClauses").EnumerateArray(), clause => clause.GetString() == "7.1(a)");
+        // The summary names every clause behind a Fail, inherited GB/T 42133 ones included.
+        var inherited = json.RootElement.GetProperty("report").GetProperty("inheritedArchivalClauses").EnumerateArray()
+            .Where(item => item.GetProperty("contributesFail").GetBoolean()).Select(item => item.GetProperty("archivalClause").GetString());
+        Assert.Equal(inherited, summary.GetProperty("failedInheritedArchivalClauses").EnumerateArray().Select(item => item.GetString()));
+        if (summary.GetProperty("standardOutcome").GetString() == "Fail")
+            Assert.True(summary.GetProperty("failedClauses").GetArrayLength() + summary.GetProperty("failedInheritedArchivalClauses").GetArrayLength() > 0);
         Assert.DoesNotContain(_directory, stdout);
     }
 

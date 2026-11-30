@@ -94,6 +94,9 @@ internal static partial class Cli
                     ["standardOutcome"] = report.Document.StandardOutcome.ToString(),
                     ["failedClauses"] = new JsonArray(report.Clauses.Where(x => x.Outcome == PreflightOutcome.Fail)
                         .Select(x => (JsonNode?)JsonValue.Create(x.Clause)).ToArray()),
+                    // GB/T 42133 clauses that GB/T 48666 inherits; a Fail here alone makes standardOutcome Fail.
+                    ["failedInheritedArchivalClauses"] = new JsonArray(report.InheritedArchivalClauses.Where(x => x.ContributesFail)
+                        .Select(x => (JsonNode?)JsonValue.Create(x.ArchivalClause)).ToArray()),
                     ["passedClauses"] = new JsonArray(report.Clauses.Where(x => x.Outcome == PreflightOutcome.Pass)
                         .Select(x => (JsonNode?)JsonValue.Create(x.Clause)).ToArray()),
                     ["uncheckedClauses"] = report.Document.UncheckedClauses.Count
@@ -114,6 +117,8 @@ internal static partial class Cli
             Console.WriteLine($"GB/T 48666 assessment {report.Document.StandardOutcome} (execution {report.ExecutionState}, declaration {report.Declaration.Status})");
             foreach (var clause in report.Clauses.Where(x => x.HasExecutableCheck))
                 Console.WriteLine($"{clause.Clause} {clause.Outcome} {string.Join(",", clause.Observations.Select(o => o.ReasonCode))}");
+            foreach (var inherited in report.InheritedArchivalClauses.Where(x => x.ContributesFail))
+                Console.WriteLine($"GB/T 42133 {inherited.ArchivalClause} Fail (inherited)");
             Console.WriteLine($"Unchecked clauses: {report.Document.UncheckedClauses.Count}");
             Console.WriteLine("The overall outcome is never Pass: unchecked clauses need external, process or reader evidence.");
         }

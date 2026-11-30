@@ -92,6 +92,8 @@ confidential patient data:
    ```
 
    Read `summary` first: `declaration`, `standardOutcome`, `failedClauses`,
+   `failedInheritedArchivalClauses` (GB/T 42133 archival clauses that OFD-H
+   inherits; one of these failing alone makes the outcome Fail),
    `passedClauses`, `uncheckedClauses`. The full per-clause detail is in
    `report.clauses[].observations[]` (`ruleId`, `reasonCode`, `evidence`).
 

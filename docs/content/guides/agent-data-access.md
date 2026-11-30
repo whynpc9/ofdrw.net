@@ -79,7 +79,7 @@ ofdrw medical assess record.ofd --json [--output report.json]
 
 该命令包装 [`MedicalAssessmentService`](https://whynpc9.github.io/ofdrw.net/guides/medical-ofd-h/)，输出 `ofdrw-cli-medical-assessment/1`：
 
-- `summary`：`executionState`、`declaration`、`standardOutcome`、`failedClauses`、`passedClauses`、`uncheckedClauses`；
+- `summary`：`executionState`、`declaration`、`standardOutcome`、`failedClauses`、`failedInheritedArchivalClauses`（GB/T 48666 继承的 GB/T 42133 条款，仅其失败也会使结果为 Fail）、`passedClauses`、`uncheckedClauses`；
 - `report`：完整报告。
 
 退出码与 `preflight` 一致：有条款 Fail 时为 `2`；其余为 `3`，因为整体结果永不为 Pass，格式良好的文件通常也返回 `3`；执行失败时为 `1`。

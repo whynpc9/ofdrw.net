@@ -42,4 +42,24 @@ public sealed class TextObjectExtractionTests
         Assert.Equal(new OfdTextExtractor().ExtractPages(parsed)[0].Replace("\r", "").Replace("\n", ""),
             string.Concat(objects.Select(item => item.Text)));
     }
+
+    [Fact]
+    public void ExtractObjects_ReadsOneRoundedLineLeftToRight_LikeExtractPages()
+    {
+        // Both Y values round to 40.0, but the left object sits slightly lower.
+        var package = new OfdDocumentPackage();
+        package.Pages.Add(new OfdPage
+        {
+            Index = 0, WidthMillimeters = 210, HeightMillimeters = 297,
+            Elements =
+            {
+                new OfdTextElement { Text = "Left", XMillimeters = 10, YMillimeters = 40.04, WidthMillimeters = 20, HeightMillimeters = 8 },
+                new OfdTextElement { Text = "Right", XMillimeters = 80, YMillimeters = 39.96, WidthMillimeters = 20, HeightMillimeters = 8 }
+            }
+        });
+        var extractor = new OfdTextExtractor();
+
+        Assert.Equal(new[] { "Left", "Right" }, extractor.ExtractObjects(package).Select(item => item.Text));
+        Assert.Equal("LeftRight", extractor.ExtractPages(package)[0]);
+    }
 }

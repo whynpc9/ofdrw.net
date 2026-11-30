@@ -56,11 +56,14 @@ public sealed class OfdTextExtractor
         var result = new List<OfdTextObjectText>();
         foreach (var page in package.Pages.OrderBy(page => page.Index))
         {
+            // The same line grouping as ExtractPage: rounded-Y lines, each read left to right.
             var placed = OfdPageDrawOrder.Placed(page, package.Options.Namespace, material, default, includeTemplates)
                 .OfType<OfdTextElement>()
                 .Where(OfdGraphicXmlContract.IsVisible)
                 .OrderBy(element => element.YMillimeters)
-                .ThenBy(element => element.XMillimeters);
+                .ThenBy(element => element.XMillimeters)
+                .GroupBy(element => Math.Round(element.YMillimeters, 1))
+                .SelectMany(line => line.OrderBy(element => element.XMillimeters));
             foreach (var element in placed)
                 result.Add(new OfdTextObjectText(page.Index, page.Id, element.ObjectId,
                     OfdTextRenderProjection.LogicalText(element, material, default),
