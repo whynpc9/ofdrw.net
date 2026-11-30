@@ -23,7 +23,7 @@ dotnet add package Ofdrw.Net.Medical --version 0.5.1
 
 该包以精确的同批版本依赖带入 Archival、Packaging 和 Core；项目中的其他 `Ofdrw.Net.*` 直接引用也应一起升级到 0.5.1。
 
-依赖方向为 `Medical → Archival → Packaging → Core`。
+依赖方向为 `Medical → Archival → Packaging → Core`。除 `ofdrw` 命令行工具外，其他库都不引用 Medical 或 Archival；命令行工具为提供 `ofdrw medical assess` 而引用 Medical（main / 尚未发布）。它是 dotnet tool，不会把 Medical 带入库使用方的依赖。
 
 自 0.5.1 起，评估纳入页面同目录的隐式 `PageRes.xml`。含百分号转义的位置无法解析，无法解析的 DocRoot 会作为范围缺口报告。
 

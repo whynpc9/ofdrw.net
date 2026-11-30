@@ -96,10 +96,13 @@ public class ArchivalClauseMatrixTests
             System.Xml.Linq.XDocument.Load(path).Descendants("ProjectReference")
                 .Select(x => Path.GetFileNameWithoutExtension((string)x.Attribute("Include")!)).ToArray());
         Assert.Equal(new[] { "Ofdrw.Net.Packaging" }, references["Ofdrw.Net.Archival"]);
-        // Only the opt-in medical (OFD-H) package builds on Archival; nothing references Medical.
+        // Only the opt-in medical (OFD-H) package builds on Archival. No library references Medical: the one exception is
+        // the ofdrw CLI, a dotnet tool (`medical assess`, plan 037) that nothing else references, so Medical and Archival
+        // still never reach a library consumer's dependency graph.
         Assert.Equal(new[] { "Ofdrw.Net.Archival" }, references["Ofdrw.Net.Medical"]);
         Assert.DoesNotContain(references, x => x.Key is not ("Ofdrw.Net.Archival" or "Ofdrw.Net.Medical") && x.Value.Contains("Ofdrw.Net.Archival"));
-        Assert.DoesNotContain(references, x => x.Value.Contains("Ofdrw.Net.Medical"));
+        Assert.DoesNotContain(references, x => x.Key != "Ofdrw.Net.Cli" && x.Value.Contains("Ofdrw.Net.Medical"));
+        Assert.DoesNotContain(references, x => x.Value.Contains("Ofdrw.Net.Cli"));
     }
 
     [Fact]
