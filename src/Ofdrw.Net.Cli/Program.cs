@@ -33,7 +33,8 @@ internal static partial class Cli
         var command = args[0].Trim().ToLowerInvariant();
         if (command is not ("convert" or "docx-to-pdf" or "docx-to-ofd" or
             "text-to-ofd" or "pdf-to-ofd" or "ofd-to-pdf" or "ofd-to-svg" or "ofd-to-html" or "ofd-to-image" or "image-to-ofd" or
-            "extract-text" or "merge" or "reorder" or "verify-signatures" or "watermark" or "split" or "mix" or "clean-signatures" or "replace-text" or "preflight" or "delete-pages" or "crop" or "attachments" or "areas" or "locate" or "derive-ofd"))
+            "extract-text" or "merge" or "reorder" or "verify-signatures" or "watermark" or "split" or "mix" or "clean-signatures" or "replace-text" or "preflight" or "delete-pages" or "crop" or "attachments" or "areas" or "locate" or "derive-ofd" or
+            "inspect" or "tags" or "medical" or "agent-skill"))
         {
             Console.Error.WriteLine($"Unknown command: {args[0]}");
             PrintHelp();
@@ -63,6 +64,14 @@ internal static partial class Cli
                 return await LocateAsync(args.Skip(1).ToArray(), cancellationToken).ConfigureAwait(false);
             if (command == "derive-ofd")
                 return await DeriveOfdAsync(args.Skip(1).ToArray(), cancellationToken).ConfigureAwait(false);
+            if (command == "inspect")
+                return await InspectAsync(args.Skip(1).ToArray(), cancellationToken).ConfigureAwait(false);
+            if (command == "tags")
+                return await TagsAsync(args.Skip(1).ToArray(), cancellationToken).ConfigureAwait(false);
+            if (command == "medical")
+                return await MedicalAsync(args.Skip(1).ToArray(), cancellationToken).ConfigureAwait(false);
+            if (command == "agent-skill")
+                return await AgentSkillAsync(args.Skip(1).ToArray(), cancellationToken).ConfigureAwait(false);
             if (command is "watermark" or "split" or "mix" or "clean-signatures")
                 return await DocumentToolsAsync(command, args.Skip(1).ToArray(), cancellationToken).ConfigureAwait(false);
             if (command == "merge")
@@ -83,6 +92,8 @@ internal static partial class Cli
                 throw new ArgumentException("--box applies only to crop.");
             if (options.IncludeTemplates && command != "extract-text")
                 throw new ArgumentException("--include-templates applies only to extract-text.");
+            if (options.Json && command != "extract-text")
+                throw new ArgumentException("--json applies only to extract-text among conversion commands.");
             if (options.Pages is not null && command is ("extract-text" or "verify-signatures"))
                 throw new ArgumentException($"--pages does not apply to {command}.");
             if (command == "verify-signatures" && options.OutputPath is not null)
@@ -102,7 +113,7 @@ internal static partial class Cli
                 await ExtractTextAsync(
                     options.InputPath,
                     options.OutputPath,
-                    options.IncludeTemplates, options.DocumentIndex ?? 0, cancellationToken).ConfigureAwait(false);
+                    options.IncludeTemplates, options.DocumentIndex ?? 0, options.Json, cancellationToken).ConfigureAwait(false);
                 return 0;
             }
 
@@ -315,6 +326,7 @@ internal static partial class Cli
         string? outputPath,
         bool includeTemplates,
         int documentIndex,
+        bool json,
         CancellationToken cancellationToken)
     {
         if (!File.Exists(inputPath))
@@ -324,7 +336,9 @@ internal static partial class Cli
 
         await using var input = File.OpenRead(inputPath);
         var package = await new OfdReader().ReadAsync(input, new OfdPackageLoadOptions { DocumentIndex = documentIndex }, cancellationToken).ConfigureAwait(false);
-        var text = new OfdTextExtractor().Extract(package, includeTemplates);
+        var text = json
+            ? TextJson(inputPath, package, includeTemplates, documentIndex)
+            : new OfdTextExtractor().Extract(package, includeTemplates);
         if (string.IsNullOrWhiteSpace(outputPath))
         {
             Console.WriteLine(text);
@@ -591,6 +605,10 @@ internal static partial class Cli
                 case "--include-templates":
                     options.IncludeTemplates = true;
                     break;
+                case "--json":
+                    Once("--json");
+                    options.Json = true;
+                    break;
                 case "--copy-bookmarks":
                     options.CopyBookmarks = true;
                     break;
@@ -808,7 +826,11 @@ internal static partial class Cli
           ofdrw image-to-ofd <input.png> [input2.jpg ...] --output <output.ofd> [--ppm 5.669291] [--page-width 210 --page-height 297]
           ofdrw verify-signatures --input <input.ofd> [--require-signatures]
           ofdrw preflight <input.ofd> [--json] [--output <report.json>] [--allow-multiple-documents] [--allow-encryption]
-          ofdrw extract-text <input.ofd> [output.txt] [--include-templates]
+          ofdrw extract-text <input.ofd> [output.txt] [--include-templates] [--json]
+          ofdrw inspect <input.ofd> [--document 2] [--json]
+          ofdrw tags <input.ofd> [--document 2] [--json]
+          ofdrw medical assess <input.ofd> [--json] [--output <report.json>] [--patient-field NAME] [--file-type-field NAME] [--secret-level-field NAME] [--no-metadata-mapping]
+          ofdrw agent-skill [--install <skills-dir>] [--force]
           ofdrw watermark <input.ofd> <output.ofd> [--document 2] --pages 1,2 --text DRAFT
           ofdrw watermark <input.ofd> <output.ofd> --image mark.png --layer-type Foreground
           ofdrw split <input.ofd> <output.ofd> --pages 3,1
@@ -820,7 +842,7 @@ internal static partial class Cli
           ofdrw delete-pages <input.ofd> <output.ofd> --pages 2,4-5 [--document 2]
           ofdrw crop <input.ofd> <output.ofd> --box X,Y,W,H [--pages 1,3] [--document 2]
           ofdrw attachments list <input.ofd> [--document 2] [--json]
-          ofdrw attachments extract <input.ofd> --id ID --output <file> [--document 2]
+          ofdrw attachments extract <input.ofd> --id ID --output <file|-> [--document 2]
           ofdrw attachments remove <input.ofd> <output.ofd> --id ID [--physical] [--document 2]
           ofdrw areas list <input.ofd> [--document 2] [--json]
           ofdrw areas fill <input.ofd> <output.ofd> --name NAME (--text TEXT | --image FILE) [--font NAME] [--font-size MM] [--document 2]
@@ -855,6 +877,10 @@ internal static partial class Cli
           merge        Merge OFD pages into a self-contained output document.
           derive-ofd   Copy an OFD-A original to a new ordinary OFD (root DocType only) for editing.
                        Content-changing commands refuse OFD-A input with exit code 5.
+          inspect      Read-only JSON map of one OFD: DocType, metadata, pages, attachments, custom tags, next steps.
+          tags         Read-only custom tags with payload XML and ObjectRef bound to the referenced page text.
+          medical      medical assess: GB/T 48666 OFD-H clause assessment (never Pass; exit 2 Fail, 3 Unknown).
+          agent-skill  Print the agent skill (SKILL.md) for these commands, or --install it into a skills directory.
 
         Options:
           text-to-ofd: positional paths or --input/--output; no mixing or duplicate options.
@@ -893,6 +919,8 @@ internal static partial class Cli
 
     private sealed class CliOptions
     {
+        public bool Json { get; set; }
+
         public string? InputPath { get; set; }
 
         public string? OutputPath { get; set; }

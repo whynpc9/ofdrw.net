@@ -12,7 +12,7 @@ GB/T 48666—2026《电子病历版式文档技术要求》定义了电子病历
 
 ## 决策
 
-1. **独立 opt-in 包。**依赖 `Medical → Archival → Packaging → Core`。默认包、Converter 元包和 CLI 不引用它；`verify-package-artifacts.py` 的 `OPT_IN_PACKAGES` / `OPT_IN_DEPENDENCIES` 与包消费 E2E 校验依赖闭包。
+1. **独立 opt-in 包。**依赖 `Medical → Archival → Packaging → Core`。默认库包和 Converter 元包不引用它；`verify-package-artifacts.py` 的 `OPT_IN_PACKAGES` / `OPT_IN_DEPENDENCIES` 与包消费 E2E 校验依赖闭包。例外：plan 037 起 `ofdrw` CLI（dotnet tool，不被其他项目引用）为提供 `ofdrw medical assess` 引用并打包 Medical 与 Archival，不会进入库使用方的依赖；`ArchivalStaysOptInAtSourceLevel` 与 `verify-ses-interop-evidence.py` 只允许这一例外，并要求打包的 DLL 与对应包一致。
 2. **复用而非复制 GB/T 42133 评估。**`MedicalAssessmentService` 在同一字节快照上调用 `ArchivalAssessmentService`，原样保存其报告（`Archival` 属性），再经继承账本解释：`Inherited` 的 Fail 计入 OFD-H 整体结果，`Superseded` 与 `ArchivalStageOnly` 只作信息。字体嵌入（7.2(b)）直接转述 AC-017/AC-018 的观察，不另写字体解析。
 3. **自有只读规则 MH-001～MH-016。**医疗包需要中央目录的压缩方法和本地文件头物理顺序，`System.IO.Compression` 不提供，因此包内有一个有界的中央目录解析器（拒绝 ZIP64 与越界记录）。XML 读取禁止 DTD，受调用方 `ArchivalPreflightOptions` 预算约束；预算耗尽或输入被拒是执行状态，不是条款结论。
    - **共享包范围遍历与有界读取（2026-11-23）。**引用图遍历（OFD.xml → Document → 资源表/页面/模板/签名/附件/标签/注释）改由 Packaging 内部的 `OfdPackageScope` 完成，规则通过 `Verdict(区域)` 询问某一区域是否完整及首个缺口位置，不再各自拼装“范围是否完整”。XML 预算计数、DTD 禁止与“安全包内引用”策略统一在 `BoundedPackageXml` / `OfdPackageReference`；医疗包的中央目录解析器作为其下的条目来源适配器保留。为此 Packaging 对 `Ofdrw.Net.Medical` 声明 `InternalsVisibleTo`，与 Archival 同理（避免语义漂移），医疗包同样按精确版本依赖 Packaging。行为变化：页面目录下未经 PageRes 链接的 `PageRes.xml` 计为页面资源（与 Reader、归档预检一致）；含 `%`、`//` 的位置按统一策略视为不可解析。

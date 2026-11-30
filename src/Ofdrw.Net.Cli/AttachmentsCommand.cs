@@ -7,7 +7,7 @@ internal static partial class Cli
     private const string AttachmentsSchema = "ofdrw-cli-attachments/1";
 
     // ofdrw attachments list <input.ofd> [--document N] [--json]
-    // ofdrw attachments extract <input.ofd> --id ID --output <file> [--document N]
+    // ofdrw attachments extract <input.ofd> --id ID --output <file|-> [--document N]
     // ofdrw attachments remove <input.ofd> <output.ofd> --id ID [--physical] [--document N]
     private static async Task<int> AttachmentsAsync(string[] args, CancellationToken token)
     {
@@ -64,10 +64,19 @@ internal static partial class Cli
             // Never derive the destination from the stored attachment name.
             var outputPath = values.TryGetValue("--output", out var output) && output.Length > 0
                 ? output : throw new ArgumentException("--output is required for attachments extract.");
-            ConversionPathIdentity.RequireDifferentPaths(input, outputPath);
+            var toStdout = outputPath == "-";
+            if (!toStdout) ConversionPathIdentity.RequireDifferentPaths(input, outputPath);
             var package = await ReadToolInputAsync(input, token, documentIndex, allowMultiple: true).ConfigureAwait(false);
             var attachment = SelectAttachment(package, id);
             if (attachment.IsExternal) throw new InvalidOperationException("External attachments have no embedded payload.");
+            if (toStdout)
+            {
+                // Raw bytes only, so the payload can be piped into a parser; no notification is printed.
+                await using var stdout = StandardOutputFactory();
+                await stdout.WriteAsync(attachment.Data, token).ConfigureAwait(false);
+                await stdout.FlushAsync(token).ConfigureAwait(false);
+                return 0;
+            }
             await using var file = new AtomicOutput(outputPath);
             await file.Stream.WriteAsync(attachment.Data, token).ConfigureAwait(false);
             await file.CommitAsync(token).ConfigureAwait(false);
@@ -85,6 +94,9 @@ internal static partial class Cli
         WriteSuccessNotification($"Removed attachment {id} ({mode})");
         return 0;
     }
+
+    // Tests replace this to capture binary standard output.
+    internal static Func<Stream> StandardOutputFactory { get; set; } = Console.OpenStandardOutput;
 
     private static OfdAttachment SelectAttachment(OfdDocumentPackage package, string id)
     {
