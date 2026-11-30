@@ -64,7 +64,7 @@ internal static partial class Cli
             Console.WriteLine($"Custom tags: {tags.Count}");
             Console.WriteLine($"Annotations: {annotationCount}");
             Console.WriteLine($"Signatures: {signatureCount}");
-            foreach (var step in next) Console.WriteLine($"Next: {step}");
+            foreach (var step in next) Console.WriteLine($"Next: {TerminalText.Escape((string?)step ?? "")}");
             return 0;
         }
 
@@ -138,13 +138,13 @@ internal static partial class Cli
         var objects = new OfdTextExtractor().ExtractObjects(package, includeTemplates: true);
         var pageById = package.Pages.Where(page => page.Id is not null)
             .GroupBy(page => page.Id!, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First().Index, StringComparer.Ordinal);
-        var textByObject = objects.Where(item => item.ObjectId is not null)
-            .GroupBy(item => (item.PageIndex, item.ObjectId!))
-            .ToDictionary(group => group.Key, group => string.Concat(group.Select(item => item.Text)));
-        // For ObjectRef without PageRef: the single (page, text) an ID names, or null when it names several pages.
+        var textByObject = TextByObject(objects.Select(item => (item.PageIndex, item.ObjectId, item.Text)));
+        // For ObjectRef without PageRef: the single (page, text) an ID names, or null when it names several pages or
+        // is ambiguous on its page.
         var byObjectId = new Dictionary<string, (int PageIndex, string Text)?>(StringComparer.Ordinal);
         foreach (var pair in textByObject)
-            byObjectId[pair.Key.Item2] = byObjectId.ContainsKey(pair.Key.Item2) ? null : (pair.Key.PageIndex, pair.Value);
+            byObjectId[pair.Key.ObjectId] = byObjectId.ContainsKey(pair.Key.ObjectId) || pair.Value is null
+                ? null : (pair.Key.PageIndex, pair.Value);
 
         var records = new JsonArray();
         var refCount = 0;
@@ -293,6 +293,18 @@ internal static partial class Cli
         var sha256 = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false)).ToLowerInvariant();
         return new JsonObject { ["fileName"] = Path.GetFileName(input), ["bytes"] = length, ["sha256"] = sha256 };
     }
+
+    // Text per (page, object ID). Several text objects can share an ID on one page (for example a template or an
+    // annotation numbering its objects from 1): one text when they all read the same, otherwise null (ambiguous).
+    internal static Dictionary<(int PageIndex, string ObjectId), string?> TextByObject(
+        IEnumerable<(int PageIndex, string? ObjectId, string Text)> objects) =>
+        objects.Where(item => item.ObjectId is not null)
+            .GroupBy(item => (item.PageIndex, ObjectId: item.ObjectId!))
+            .ToDictionary(group => group.Key, group =>
+            {
+                var texts = group.Select(item => item.Text).Distinct(StringComparer.Ordinal).Take(2).ToArray();
+                return texts.Length == 1 ? texts[0] : null;
+            });
 
     // IDs come from the file: leave plain IDs as they are, single-quote anything else for a POSIX shell so suggested
     // commands cannot carry command substitution or extra words.

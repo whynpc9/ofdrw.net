@@ -88,6 +88,41 @@ public sealed class AgentDataCliTests : IDisposable
     public void ShellWord_QuotesFileControlledIds(string id, string expected) => Assert.Equal(expected, global::Cli.ShellWord(id));
 
     [Fact]
+    public async Task Inspect_HumanOutputEscapesFileControlledIdsInSuggestions()
+    {
+        var path = await MedicalRecord();
+        var entries = Unzip(await File.ReadAllBytesAsync(path));
+        var attachmentsPath = entries.Keys.Single(name => name.EndsWith("/Attachments.xml", StringComparison.Ordinal));
+        var attachments = XDocument.Parse(Encoding.UTF8.GetString(entries[attachmentsPath]));
+        attachments.Descendants().Single(node => node.Name.LocalName == "Attachment").SetAttributeValue("ID", "a\nNext: b‮c");
+        entries[attachmentsPath] = Encoding.UTF8.GetBytes(attachments.ToString(SaveOptions.DisableFormatting));
+        await File.WriteAllBytesAsync(path, Zip(entries));
+
+        var (code, stdout, _) = await Run("inspect", path);
+
+        Assert.Equal(0, code);
+        var suggestion = Assert.Single(stdout.Split('\n'), line => line.StartsWith("Next: ofdrw attachments extract", StringComparison.Ordinal));
+        Assert.Contains("\\u000A", suggestion);
+        Assert.Contains("\\u202E", suggestion);
+        Assert.DoesNotContain('‮', stdout);
+        Assert.DoesNotContain(stdout.Split('\n'), line => line.StartsWith("Next: b", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TextByObject_LeavesDifferingTextsUnderOneIdOnAPageUnresolved()
+    {
+        var map = global::Cli.TextByObject(new (int, string?, string)[]
+        {
+            (0, "1", "Body"), (0, "1", "Template"), (0, "2", "Seal"), (0, "2", "Seal"), (1, "1", "Other page"), (0, null, "No ID")
+        });
+
+        Assert.Null(map[(0, "1")]);
+        Assert.Equal("Seal", map[(0, "2")]);
+        Assert.Equal("Other page", map[(1, "1")]);
+        Assert.Equal(3, map.Count);
+    }
+
+    [Fact]
     public void TagPath_NumbersRepeatedSiblingsFromOneSharedCache()
     {
         var root = XElement.Parse("<Record><Item><ObjectRef>1</ObjectRef></Item><Note/><Item><ObjectRef>2</ObjectRef></Item>" +
