@@ -36,6 +36,39 @@ public sealed class OfdTextExtractor
         return string.Join(pageSeparator, ExtractPages(package, includeTemplates));
     }
 
+    /// <summary>
+    /// Visible text objects per page, in the same reading order <see cref="ExtractPages"/> uses (top to bottom, then
+    /// left to right), each with its source object ID so callers can bind custom tags (<c>ObjectRef</c>) to the text
+    /// they label. Composite objects and annotation appearances are expanded as for <see cref="ExtractPages"/>.
+    /// </summary>
+    public IReadOnlyList<OfdTextObjectText> ExtractObjects(
+        OfdDocumentPackage package,
+        bool includeTemplates = false)
+    {
+        if (package is null)
+        {
+            throw new ArgumentNullException(nameof(package));
+        }
+
+        var material = new OfdModelMaterialization(new OfdModelLimits());
+        OfdAnnotationContract.Validate(package, material, default);
+        OfdCompositeGraph.Validate(package, material, default);
+        var result = new List<OfdTextObjectText>();
+        foreach (var page in package.Pages.OrderBy(page => page.Index))
+        {
+            var placed = OfdPageDrawOrder.Placed(page, package.Options.Namespace, material, default, includeTemplates)
+                .OfType<OfdTextElement>()
+                .Where(OfdGraphicXmlContract.IsVisible)
+                .OrderBy(element => element.YMillimeters)
+                .ThenBy(element => element.XMillimeters);
+            foreach (var element in placed)
+                result.Add(new OfdTextObjectText(page.Index, page.Id, element.ObjectId,
+                    OfdTextRenderProjection.LogicalText(element, material, default),
+                    element.XMillimeters, element.YMillimeters, element.LayerType));
+        }
+        return result;
+    }
+
     private static string ExtractPage(OfdPage page, bool includeTemplates, OfdModelMaterialization material, string documentNamespace)
     {
         // Annotation appearances are expanded like page content, so composite text inside them is extracted too.
@@ -50,4 +83,29 @@ public sealed class OfdTextExtractor
                 .Select(element => OfdTextRenderProjection.LogicalText(element, material, default))));
         return string.Join(Environment.NewLine, lines);
     }
+}
+
+/// <summary>The logical text of one visible text object on a page.</summary>
+public sealed class OfdTextObjectText
+{
+    internal OfdTextObjectText(int pageIndex, string? pageId, string? objectId, string text, double x, double y, string layerType)
+    {
+        PageIndex = pageIndex; PageId = pageId; ObjectId = objectId; Text = text;
+        XMillimeters = x; YMillimeters = y; LayerType = layerType;
+    }
+
+    /// <summary>Zero-based page index.</summary>
+    public int PageIndex { get; }
+    /// <summary>Page ID from Document.xml, when present.</summary>
+    public string? PageId { get; }
+    /// <summary>Source object ID (<c>TextObject/@ID</c>), when present.</summary>
+    public string? ObjectId { get; }
+    /// <summary>Logical text of the object.</summary>
+    public string Text { get; }
+    /// <summary>Placed X position in millimetres.</summary>
+    public double XMillimeters { get; }
+    /// <summary>Placed Y position in millimetres.</summary>
+    public double YMillimeters { get; }
+    /// <summary>Layer type, for example <c>Body</c> or <c>Background</c>.</summary>
+    public string LayerType { get; }
 }

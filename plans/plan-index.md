@@ -50,6 +50,7 @@ Repository rules every plan inherits (from `AGENTS.md`):
 | [034](034-image-export-background.md) | OFD → image export can keep transparency or use a chosen background (SDK) | P3 feature | M | — | DONE |
 | [035](035-cli-pdf-import-navigation.md) | `ofdrw pdf-to-ofd --copy-bookmarks/--copy-attachments`; design note for outline export to PDF | P3 feature | S + S | (after 028, 030) | DONE |
 | [036](036-cli-named-areas.md) | `ofdrw areas list/fill` and a named-areas user guide | P3 feature | M | 030, (after 035) | DONE |
+| [037](037-agent-data-access.md) | Agents read OFD/OFD-H machine data: `inspect`, `tags`, `extract-text --json`, `medical assess`, shipped skill | P3 feature | M–L | 030, 036 | DONE |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 

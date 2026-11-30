@@ -18,5 +18,8 @@
     <ProjectReference Include="../Ofdrw.Net.Converter.Svg/Ofdrw.Net.Converter.Svg.csproj" />
     <ProjectReference Include="../Ofdrw.Net.Layout/Ofdrw.Net.Layout.csproj" />
     <ProjectReference Include="../Ofdrw.Net.Signatures/Ofdrw.Net.Signatures.csproj" />
+    <ProjectReference Include="../Ofdrw.Net.Medical/Ofdrw.Net.Medical.csproj" />
+    <!-- The agent skill ships inside the tool so its text always matches the installed commands. -->
+    <EmbeddedResource Include="Skills/ofd-data/SKILL.md" LogicalName="Ofdrw.Net.Cli.Skills.ofd-data.SKILL.md" />
   </ItemGroup>
 </Project>

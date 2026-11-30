@@ -108,6 +108,10 @@ Console.WriteLine(report.Document.StandardOutcome); // Fail 或 Unknown，永不
 
 可执行规则 MH-001～MH-016、72 行条款矩阵与继承账本见[条款基线](https://github.com/whynpc9/ofdrw.net/blob/main/docs/engineering/baselines/gbt48666-2026-clause-matrix.md)。
 
+## 用 CLI 和智能体读取
+
+main 分支（尚未发布）的 `ofdrw inspect`、`ofdrw tags` 和 `ofdrw medical assess` 用 JSON 给出 OFD-H 的元数据、自定义标引与页面文字的对应，以及本节的条款评估。另有随 CLI 发布的智能体 skill。见[让智能体读取 OFD/OFD-H 机读数据](https://whynpc9.github.io/ofdrw.net/guides/agent-data-access/)。
+
 ## 编辑策略
 
 GB/T 48666 9.2(b) 要求阅读软件对 OFD-H 文件自动禁用插页、调页等编辑，而 7.3(g) 要求不禁止元数据著录、注释、组合和签名。`MedicalEditPolicy` 为调用方分类操作：
