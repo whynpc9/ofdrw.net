@@ -31,6 +31,8 @@ public sealed class AgentDataCliTests : IDisposable
         Assert.Equal("record.ofd", root.GetProperty("input").GetProperty("fileName").GetString());
         Assert.True(root.GetProperty("isOfdH").GetBoolean());
         Assert.Equal("EMR-2026-0001", root.GetProperty("metadata").GetProperty("docId").GetString());
+        // DocInfo dates are not on the read model; inspect takes them from OFD.xml.
+        Assert.StartsWith("2026-11-17", root.GetProperty("metadata").GetProperty("creationDate").GetString());
         Assert.Contains(root.GetProperty("metadata").GetProperty("customData").EnumerateArray(),
             item => item.GetProperty("name").GetString() == "EMR.PatientID" && item.GetProperty("value").GetString() == "P-000123");
         var attachment = Assert.Single(root.GetProperty("attachments").EnumerateArray());

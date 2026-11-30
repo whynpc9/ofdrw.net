@@ -39,6 +39,8 @@ internal static partial class Cli
         var tags = ReadCustomTagRecords(package);
         var annotationCount = package.Pages.Sum(page => page.Annotations?.Items.Count ?? 0);
         var signatureCount = CountSignatures(package, docBodies, documentIndex);
+        var docInfo = documentIndex < docBodies.Length
+            ? docBodies[documentIndex].Elements().FirstOrDefault(x => x.Name.LocalName == "DocInfo") : null;
         var machineReadableAttachments = package.Attachments.Where(attachment => DetectMachineReadable(attachment) is not null).ToArray();
         var machineReadable = machineReadableAttachments.Length;
 
@@ -56,7 +58,7 @@ internal static partial class Cli
             Console.WriteLine($"Document: {documentIndex + 1} of {docBodies.Length}");
             Console.WriteLine($"Pages: {package.Pages.Count}");
             var metadata = package.Options.Metadata;
-            foreach (var (name, value) in MetadataPairs(metadata))
+            foreach (var (name, value) in MetadataPairs(metadata, docInfo))
                 Console.WriteLine($"{name}: {TerminalText.Escape(value)}");
             foreach (var item in metadata.CustomDatas?.Items ?? [])
                 Console.WriteLine($"CustomData {TerminalText.Escape(item.Name)}: {TerminalText.Escape(item.Value)}");
@@ -69,7 +71,7 @@ internal static partial class Cli
         }
 
         var metadataJson = new JsonObject();
-        foreach (var (name, value) in MetadataPairs(package.Options.Metadata))
+        foreach (var (name, value) in MetadataPairs(package.Options.Metadata, docInfo))
             metadataJson[char.ToLowerInvariant(name[0]) + name.Substring(1)] = value;
         var customData = new JsonArray();
         foreach (var item in package.Options.Metadata.CustomDatas?.Items ?? [])
@@ -313,10 +315,18 @@ internal static partial class Cli
             ? value
             : "'" + value.Replace("'", "'\\''") + "'";
 
+    private static string? DocInfoText(XElement? docInfo, string name)
+    {
+        var value = docInfo?.Elements().FirstOrDefault(x => x.Name.LocalName == name)?.Value.Trim();
+        return string.IsNullOrEmpty(value) ? null : value;
+    }
+
     private static string DocumentSuffix(int documentIndex) =>
         documentIndex == 0 ? "" : " --document " + (documentIndex + 1).ToString(CultureInfo.InvariantCulture);
 
-    private static IEnumerable<(string Name, string Value)> MetadataPairs(OfdMetadata metadata)
+    // The reader leaves the DocInfo dates off the model (null keeps the source element on save), so dates come from
+    // the selected DocBody's DocInfo when the model has none.
+    private static IEnumerable<(string Name, string Value)> MetadataPairs(OfdMetadata metadata, XElement? docInfo)
     {
         if (metadata.DocId is { } docId) yield return ("DocId", docId);
         if (metadata.Title is { } title) yield return ("Title", title);
@@ -325,8 +335,10 @@ internal static partial class Cli
         if (metadata.Keywords is { } keywords) yield return ("Keywords", keywords);
         if (metadata.Creator is { } creator) yield return ("Creator", creator);
         if (metadata.CreatorVersion is { } version) yield return ("CreatorVersion", version);
-        if (metadata.CreationDate is { } created) yield return ("CreationDate", created.ToString("O", CultureInfo.InvariantCulture));
-        if (metadata.ModificationDate is { } modified) yield return ("ModificationDate", modified.ToString("O", CultureInfo.InvariantCulture));
+        if ((metadata.CreationDate?.ToString("O", CultureInfo.InvariantCulture) ?? DocInfoText(docInfo, "CreationDate")) is { } created)
+            yield return ("CreationDate", created);
+        if ((metadata.ModificationDate?.ToString("O", CultureInfo.InvariantCulture) ?? DocInfoText(docInfo, "ModDate")) is { } modified)
+            yield return ("ModificationDate", modified);
         if (metadata.DocUsage is { } usage) yield return ("DocUsage", usage.ToString());
     }
 
