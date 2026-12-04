@@ -1,6 +1,6 @@
-# Ofdrw.Net
+# Ofdrw.Net · .NET OFD SDK 与 OFD-H 电子病历
 
-Ofdrw.Net 是 .NET OFD SDK 与 CLI，提供文档生成、读取、编辑、转换和可扩展的签名完整性检查。
+Ofdrw.Net 是 .NET OFD SDK 与 CLI，提供文档生成、读取、编辑、转换和可扩展的签名完整性检查。可选包 `Ofdrw.Net.Medical` 面向 GB/T 48666-2026《电子病历版式文档技术要求》，提供 OFD-H 写出配置和只读条款评估。详见 [OFD-H 电子病历指南](https://whynpc9.github.io/ofdrw.net/guides/medical-ofd-h/)。
 
 **[阅读文档](https://whynpc9.github.io/ofdrw.net/)** · [安装与包选择](https://whynpc9.github.io/ofdrw.net/getting-started/installation/) · [快速开始](https://whynpc9.github.io/ofdrw.net/getting-started/quickstart/) · [能力矩阵](https://whynpc9.github.io/ofdrw.net/reference/feature-parity/)
 
