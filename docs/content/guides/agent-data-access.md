@@ -6,7 +6,7 @@ sidebar:
   label: "智能体读取机读数据"
 ---
 
-> **main / 尚未发布**：本页命令和 `ofd-data` skill 已进入 main 分支，尚未随正式版本发布。
+本页命令与 `ofd-data` skill 随 [0.5.2](/releases/052/) 起提供。
 
 GB/T 48666 OFD-H 文件既是给人看的版式文档，也携带给机器读的数据，分布在以下位置：
 

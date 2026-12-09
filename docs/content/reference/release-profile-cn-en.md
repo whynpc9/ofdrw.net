@@ -18,6 +18,8 @@ sidebar:
 
 0.5.0 对同一配置重新生成并验收了显式 Native 和默认模式各两页。另检查 OFD-H 四页和 Native RequireEmbedded 两页。公开包独立消费重新生成的十张 PNG 与候选页图逐字节一致。见[0.5.0 验收记录](https://github.com/whynpc9/ofdrw.net/blob/v0.5.0/docs/validation/releases/0.5.0-acceptance.json)和[发布说明](/releases/050/)。
 
+0.5.2 重新验证固定 DOCX 的显式 Native、默认模式、OFD-H 与 RequireEmbedded，共 10 页，原文与 PNG 检查通过。[0.5.2 验收记录](https://github.com/whynpc9/ofdrw.net/blob/v0.5.2/docs/validation/releases/0.5.2-acceptance.json) · [发布说明](/releases/052/)。
+
 0.5.1 重新生成该固定配置并检查显式 Native 与默认模式各两页，另看了 OFD-H 四页和 Native RequireEmbedded 两页。公开包重建的十张页图与候选一致。[0.5.1 验收记录](https://github.com/whynpc9/ofdrw.net/blob/v0.5.1/docs/validation/releases/0.5.1-acceptance.json) · [发布说明](/releases/051/)。
 
 ## 固定字体配置

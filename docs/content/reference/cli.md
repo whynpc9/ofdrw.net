@@ -9,7 +9,7 @@ sidebar:
 CLI 需要 **.NET 10**。安装并查看所安装版本的完整帮助：
 
 ```sh
-dotnet tool install --global Ofdrw.Net.Cli --version 0.5.1
+dotnet tool install --global Ofdrw.Net.Cli --version 0.5.2
 ofdrw --help
 ```
 
@@ -45,11 +45,11 @@ ofdrw --help
 | 叠加水印 | `ofdrw watermark input.ofd marked.ofd --pages 1,2 --text DRAFT` |
 | 清理签名 | `ofdrw clean-signatures input.ofd unsigned.ofd` |
 | 从 OFD-A 原件派生普通 OFD（自 0.5.0 起） | `ofdrw derive-ofd archive.ofd working.ofd --json` |
-| 机读数据全貌（main / 尚未发布） | `ofdrw inspect record.ofd --json` |
-| 自定义标引与页面文字（main / 尚未发布） | `ofdrw tags record.ofd --json` |
-| 带对象 ID 的正文（main / 尚未发布） | `ofdrw extract-text record.ofd --json` |
-| OFD-H 条款评估（main / 尚未发布） | `ofdrw medical assess record.ofd --json` |
-| 打印或安装智能体 skill（main / 尚未发布） | `ofdrw agent-skill --install ~/.claude/skills` |
+| 机读数据全貌（自 0.5.2 起） | `ofdrw inspect record.ofd --json` |
+| 自定义标引与页面文字（自 0.5.2 起） | `ofdrw tags record.ofd --json` |
+| 带对象 ID 的正文（自 0.5.2 起） | `ofdrw extract-text record.ofd --json` |
+| OFD-H 条款评估（自 0.5.2 起） | `ofdrw medical assess record.ofd --json` |
+| 打印或安装智能体 skill（自 0.5.2 起） | `ofdrw agent-skill --install ~/.claude/skills` |
 
 文档操作的更多示例见[页面重组、水印与附件](https://whynpc9.github.io/ofdrw.net/guides/document-tools/)。文字替换需要显式可信原字体身份，见[文字定位与替换](https://whynpc9.github.io/ofdrw.net/guides/keyword-replacement/)。
 
@@ -57,9 +57,9 @@ ofdrw --help
 
 `attachments list` 每行输出 `ID、名称、媒体类型、字节数、internal|external`（制表符分隔），`--json` 时标准输出只有 `ofdrw-cli-attachments/1` JSON；没有附件时也返回 `0`。`attachments extract` 只按 ID 精确匹配，必须用 `--output` 指定目标路径，**从不**用附件内存储的名称作为路径；外部附件没有内嵌载荷，导出会失败。`attachments remove` 默认逻辑移除：从当前附件列表删除引用，保留历史 ZIP 条目；`--physical` 物理移除：在证明来源独占和引用闭合后才删除内部载荷，否则失败且不写输出。`list` 与 `extract` 可配合 `--document N` 读取多 `DocBody` 文档，`remove` 要求单 `DocBody` 文档。以上命令自 0.2.0 起可用。
 
-附件写到标准输出（main / 尚未发布）：`attachments extract … --output -` 只输出附件原始字节，便于用管道交给解析器。
+附件写到标准输出（自 0.5.2 起）：`attachments extract … --output -` 只输出附件原始字节，便于用管道交给解析器。
 
-## 机读数据与智能体（main / 尚未发布）
+## 机读数据与智能体（自 0.5.2 起）
 
 `inspect`、`tags`、`extract-text --json` 和 `medical assess` 是只读命令。它们向标准输出写带 `schema` 的 JSON（分别为 `ofdrw-cli-inspect/1`、`ofdrw-cli-tags/1`、`ofdrw-cli-text/1` 和 `ofdrw-cli-medical-assessment/1`），输入只记录文件名、字节数和 SHA-256。前三者成功返回 `0`。`medical assess` 的退出码与 `preflight` 一致：有 Fail 为 `2`，其余为 `3`。`agent-skill` 打印或安装随 CLI 发布的 `ofd-data` skill。详见[让智能体读取 OFD/OFD-H 机读数据](https://whynpc9.github.io/ofdrw.net/guides/agent-data-access/)。
 
