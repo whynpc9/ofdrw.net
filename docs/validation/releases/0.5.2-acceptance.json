@@ -1,0 +1,69 @@
+{
+  "status": "accepted",
+  "package_version": "0.5.2",
+  "source_fingerprint": "0d4ccb5c978a2b741505a974710c45febbe5ae9ee2ffa704674802097ccdd9ba",
+  "sample_sha256": "17bea68d57776b02e5c68c8915de11b42087809d5310f8fafcbb003db08d7bb6",
+  "native_ofd_sha256": "538f60e7fdd7cf4fcec0ff768e5ec7450b1e3c588b4dc1c8c4acc37680b8a469",
+  "preview_pdf_sha256": "3cfc9a405b935a8593ff6dbc2f31b578d310d78e04ab6a95b09658a6a11f9283",
+  "default_ofd_sha256": "27d0b8ebfdff90eccea1559d9f92a41409dddaf3b5105fdd1b41199d2532b274",
+  "default_preview_pdf_sha256": "c03f6d1f159eead7d8fedad725c885e6cb61f97b3162360260b12ef03d033a52",
+  "conversion_mode": "native",
+  "view_chain": "DOCX -> native OFD -> PDF -> macOS Preview",
+  "default_conversion_mode": "default",
+  "default_view_chain": "DOCX -> default OFD -> PDF -> macOS Preview",
+  "reviewer": "gpt-6.1-terra (High reasoning; AI visual reviewer)",
+  "reviewed_at": "2026-12-09T15:55:00+08:00",
+  "checked_pages": [
+    1,
+    2
+  ],
+  "default_checked_pages": [
+    1,
+    2
+  ],
+  "open_findings": [],
+  "release_profile": {
+    "id": "cn-en-physical-cjk-400-700-v1",
+    "scope": "Fixed generated-layout.docx with physical Regular/Bold, explicit Native and default Native, two pages per mode.",
+    "fonts_sha256": {
+      "NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
+      "Ofdrw-CI-NotoSansCJKsc-Bold.ttf": "647a6e375c5a0d8958111173d7b7cec5237e0784cc4490663e43834dfff491be",
+      "Ofdrw-CI-NotoSansCJKsc-Regular.ttf": "3012a9b63f5eca3e3b38f23a1be5ed504675e394abf8e7a4fa981506582c04aa"
+    },
+    "options": {
+      "NativeEmbeddedBoldBehavior": "Throw",
+      "UseInstalledMicrosoftOfficeFonts": false,
+      "FontFallbackFamilies": [
+        "Noto Sans CJK SC",
+        "Noto Sans"
+      ],
+      "FontDirectories": [
+        "artifacts/release-0.5.2/fonts/"
+      ]
+    },
+    "outputs": {
+      "native_ofd": "profile-output/font-native.ofd",
+      "native_pdf": "profile-output/font-native.pdf",
+      "default_ofd": "profile-output/font-default.ofd",
+      "default_pdf": "profile-output/font-default.pdf"
+    },
+    "visual_environment": "macOS 26.6.2 (25G83), Preview 11.0, Poppler at 144 DPI.",
+    "functional_result": "The package consumer loaded nine 0.5.2 assemblies. Both modes preserved 189 non-whitespace source characters in OFD and PDF with no duplicated text. Regular and Bold subset outlines matched the pinned faces."
+  },
+  "additional_visual_review": "See preview-review.md for the exact Preview and PNG page scope and follow-up observations. The candidate CLI exported both synthetic gradient inputs to SVG. Eleven independently rendered pixel checks passed with maximum RGB channel error 0.5.",
+  "known_limitations": [
+    "Visual acceptance covers only the fixed inputs and pages recorded in the review.",
+    "Preview Find, raw Unicode Copy and PDF text-selection geometry were outside the review."
+  ],
+  "producer_source_sha": "4a39ed4b7f2db7ba07081a77248d6fca5c12896f",
+  "evidence_root": "artifacts/release-0.5.2/",
+  "evidence_sha256": {
+    "feed/package-manifest.json": "d31ffbb27d896d6e3899e9341ffee560a4fb4a19a2c46c83078b3f050ecb1bf1",
+    "preview-review.md": "e968f7557f9967db91e68414c16d8a2ad6fc51b6b1c32a1a5c41095cf1ff40cf",
+    "profile-check.json": "9b2b77a1af7330edfb57c1c133133443371c978fcdfa513a2b5dbb76730b20d4",
+    "visual-sha256.txt": "39dee6a390819ecc5daef59ec62ba2222aac3101413a29cad35a23a830df1be5",
+    "consumer-identities.json": "6cc73a4b51408181f64d6440b9c37770dffaf4cb5ab41c835d0a39f22e6edff8",
+    "gradient/check.json": "d2dfec7b1cc0150e926c06add82e260ce4874e56ff2849ba03f5a115bfe6130a",
+    "gradient/SHA256SUMS": "beeebd1afcae96011458189da655f38605d4c2b755123040d4e98998d1ccd6f9"
+  }
+}
