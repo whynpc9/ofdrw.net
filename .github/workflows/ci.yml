@@ -26,7 +26,7 @@ concurrency:
 # Fetch fixtures explicitly; historical evidence is optional.
 env:
   GIT_LFS_SKIP_SMUDGE: "1"
-  OFDRW_CI_PACKAGE_VERSION: "0.5.1"
+  OFDRW_CI_PACKAGE_VERSION: "0.5.2"
   DOTNET_CLI_HOME: ${{ github.workspace }}/artifacts/dotnet-home
   NUGET_PACKAGES: ${{ github.workspace }}/artifacts/nuget-cache
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
@@ -308,9 +308,28 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: |
           brew install poppler
-          brew install --cask libreoffice
           pdftoppm -v
-          soffice --version
+          if brew install --cask libreoffice; then
+            soffice --version
+          elif [[ "$(uname -m)" == arm64 ]]; then
+            # MirrorBrain can return an out-of-sync copy of this Apple Silicon DMG.
+            # Use a listed mirror and the checksum published by The Document Foundation.
+            dmg="$RUNNER_TEMP/LibreOffice_26.8.3_MacOS_aarch64.dmg"
+            mirror=https://ftp.fau.de/tdf/libreoffice/stable/26.8.3/mac/aarch64
+            curl --fail --location --silent --show-error --retry 3 "$mirror/${dmg##*/}" -o "$dmg"
+            printf '%s  %s\n' 66524a2350123ab7dfd48c76be86f3e8e371fb2e2acb606cd0e734e9aa455454 "$dmg" | shasum -a 256 -c
+            mount="$RUNNER_TEMP/libreoffice-volume"
+            mkdir -p "$mount"
+            hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+            trap 'hdiutil detach "$mount"' EXIT
+            app="$RUNNER_TEMP/ofdrw-office/LibreOffice.app"
+            ditto "$mount/LibreOffice.app" "$app"
+            soffice="$app/Contents/MacOS/soffice"
+            "$soffice" --version
+            echo "OFDRW_LIBREOFFICE_PATH=$soffice" >> "$GITHUB_ENV"
+          else
+            exit 1
+          fi
 
       - name: Cache Windows Poppler downloads
         if: matrix.os == 'windows-latest'
