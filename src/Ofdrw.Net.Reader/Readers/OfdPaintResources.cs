@@ -91,9 +91,11 @@ internal sealed class OfdPaintResources
             material.ChargeCopy(checked(1024L + 16L * sourceXmlCharacters), token);
             var node = new XElement(source);
             RejectDuplicateColors(node);
+            // M09: only a PathObject FillColor may carry a native gradient.
+            var pathFill = node.Name.LocalName == "PathObject";
             if (node.Attribute("DrawParam") is { } draw)
             {
-                var style = ResolveDrawParam(draw.Value, token);
+                var style = ResolveDrawParam(draw.Value, pathFill, token);
                 foreach (var attribute in style.Attributes())
                     if (attribute.Name.LocalName is not ("ID" or "Relative") && node.Attribute(attribute.Name) is null)
                         node.SetAttributeValue(attribute.Name, attribute.Value);
@@ -108,7 +110,7 @@ internal sealed class OfdPaintResources
                 draw.Remove();
             }
             foreach (var color in node.Elements().Where(n => n.Name.LocalName is "FillColor" or "StrokeColor").ToArray())
-                NormalizeColor(color, token);
+                NormalizeColor(color, token, pathFill && color.Name.LocalName == "FillColor");
             return (node, null);
         }
         catch (Exception error) when ((error is NotSupportedException or InvalidDataException or FormatException or OverflowException) &&
@@ -116,7 +118,7 @@ internal sealed class OfdPaintResources
         { return (source, "Unsupported OFD paint: " + error.Message); }
     }
 
-    private XElement ResolveDrawParam(string id, CancellationToken token)
+    private XElement ResolveDrawParam(string id, bool pathFill, CancellationToken token)
     {
         var chain = new List<XElement>(); var seen = new HashSet<long>();
         for (string? current = id; ;)
@@ -145,7 +147,8 @@ internal sealed class OfdPaintResources
             RejectDuplicateColors(item);
             // An overridden ancestor is still part of the referenced paint
             // chain. Validate its colors before a descendant can discard them.
-            foreach (var color in item.Elements()) NormalizeColor(new XElement(color), token);
+            foreach (var color in item.Elements())
+                NormalizeColor(new XElement(color), token, pathFill && color.Name.LocalName == "FillColor");
             foreach (var attribute in item.Attributes().Where(a => a.Name.LocalName is not ("ID" or "Relative")))
                 result.SetAttributeValue(attribute.Name, attribute.Value);
             foreach (var color in item.Elements())
@@ -167,9 +170,14 @@ internal sealed class OfdPaintResources
             throw new NotSupportedException("Drawing has duplicate FillColor or StrokeColor children.");
     }
 
-    private void NormalizeColor(XElement color, CancellationToken token)
+    private void NormalizeColor(XElement color, CancellationToken token, bool allowShading = false)
     {
         token.ThrowIfCancellationRequested();
+        if (allowShading && color.HasElements)
+        {
+            NormalizeShadingColor(color, token);
+            return;
+        }
         if (color.HasElements || HasUnsupportedNodeContent(color) || color.Attributes().Any(a => !a.IsNamespaceDeclaration &&
             (a.Name.Namespace != XNamespace.None || a.Name.LocalName is not ("Value" or "Index" or "ColorSpace" or "Alpha"))))
             throw new NotSupportedException("Color extension, pattern or gradient.");
@@ -240,6 +248,24 @@ internal sealed class OfdPaintResources
         color.RemoveAttributes();
         color.SetAttributeValue("Value", string.Join(" ", rgb));
         if (alpha != 255) color.SetAttributeValue("Alpha", alpha.ToString(CultureInfo.InvariantCulture));
+    }
+
+    // The outer FillColor keeps its flat fallback; every Segment Color is
+    // resolved to plain RGB so renderers never see ColorSpace references.
+    private void NormalizeShadingColor(XElement color, CancellationToken token)
+    {
+        var children = color.Elements().ToArray();
+        if (children.Length != 1 || children[0].Name.Namespace != color.Name.Namespace || !OfdPathShading.IsShadingName(children[0].Name))
+            throw new NotSupportedException("Color extension, pattern or gradient.");
+        var shading = children[0];
+        if (shading.Elements().Count() > OfdPathShading.MaxSegments)
+            throw new NotSupportedException("Gradient segment count is outside the gradient profile.");
+        foreach (var stop in shading.Elements().Elements())
+            NormalizeColor(stop, token);
+        shading.Remove();
+        try { NormalizeColor(color, token); }
+        finally { color.Add(shading); }
+        _ = OfdPathShading.Parse(color);
     }
 
     private static int Ink(int component, int black) => (255 - component) * (255 - black) / 255;
