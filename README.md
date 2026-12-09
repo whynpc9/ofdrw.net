@@ -8,21 +8,21 @@ Ofdrw.Net 是一套面向 .NET 的 OFD 开发工具，包含 SDK 和 `ofdrw` 命
 
 - **格式转换**：DOCX → OFD/PDF、PDF → OFD、OFD → PDF/SVG/静态 HTML，以及 OFD 与 PNG/JPEG 图片之间的转换。
 - **生成与排版**：通过流式排版 API 创建段落、表格、图片和矢量图形，处理折行、分页与页面布局。
-- **读取与文档工具**：提取文本，重排、合并或拆分页面，添加水印，管理附件。
+- **读取与文档工具**：提取文本，重排、合并或拆分页面，添加水印，管理附件。CLI 也可输出带对象 ID 的文本、标引和 OFD-H 评估 JSON。
 - **签名与专用场景**：检查签名结构和摘要完整性；按需使用 OFD-A 只读归档评估和 OFD-H 电子病历写出配置、只读条款评估。
 
 不同能力的实现范围和限制并不相同，具体以[能力矩阵](https://whynpc9.github.io/ofdrw.net/reference/feature-parity/)和[转换约定](https://whynpc9.github.io/ofdrw.net/reference/conversion-contracts/)为准。
 
 ## 安装
 
-当前发布版本为 **0.5.1**。
+以下命令安装 **0.5.2**。
 
 ```sh
 # 在 .NET 项目中使用 DOCX、PDF 和 SVG 转换
-dotnet add package Ofdrw.Net.Converter --version 0.5.1
+dotnet add package Ofdrw.Net.Converter --version 0.5.2
 
 # 安装命令行工具，需要 .NET 10
-dotnet tool install --global Ofdrw.Net.Cli --version 0.5.1
+dotnet tool install --global Ofdrw.Net.Cli --version 0.5.2
 ```
 
 普通 SDK 包（包括 Archival 和 Medical）面向 `netstandard2.0` / `netstandard2.1`。同系列包使用精确的同批版本依赖，升级时请将项目中的 `Ofdrw.Net.*` 包一起升级。
@@ -65,7 +65,7 @@ DOCX 转换默认使用 **Native** 模式，直接从 OpenXML 保留原文，不
 - **只读评估**：按条款检查现有 OFD-H 文件，并给出通过、失败、未知或不适用的结果及原因。
 
 ```sh
-dotnet add package Ofdrw.Net.Medical --version 0.5.1
+dotnet add package Ofdrw.Net.Medical --version 0.5.2
 ```
 
 普通 DOCX 转换仍生成普通 OFD；需要 OFD-H 时，应通过 `MedicalDocumentProfile` 显式应用写出配置。该包提供实现辅助和检查信息，不签发标准符合性结论，也不验证签名的密码学有效性。用法和限制见[电子病历 OFD-H 指南](https://whynpc9.github.io/ofdrw.net/guides/medical-ofd-h/)。
@@ -94,7 +94,7 @@ python3 scripts/check-repository-storage.py
 
 ## 版本与项目资料
 
-- [0.5.1 发布说明](https://whynpc9.github.io/ofdrw.net/releases/051/)与[已知问题](https://whynpc9.github.io/ofdrw.net/troubleshooting/known-issues/)
+- [0.5.2 发布说明](https://whynpc9.github.io/ofdrw.net/releases/052/)与[已知问题](https://whynpc9.github.io/ofdrw.net/troubleshooting/known-issues/)
 - [项目路线图](https://github.com/whynpc9/ofdrw.net/blob/main/docs/engineering/roadmap.md)
 - [验收资料](https://github.com/whynpc9/ofdrw.net/tree/main/docs/validation/)与[必要证据](https://github.com/whynpc9/ofdrw.net/tree/main/docs/evidence/)
 
