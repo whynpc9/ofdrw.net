@@ -115,6 +115,18 @@ public sealed class ControlledReaderAccountingTests
     }
 
     [Fact]
+    public async Task CentralCrcMismatchRejectsBeforeModelWhatEverTheRuntimeStreamReports()
+    {
+        var bytes = Zip("data", [99]); var central = (int)BitConverter.ToUInt32(bytes, bytes.Length - 6);
+        Set32(bytes, central + 16, BitConverter.ToUInt32(bytes, central + 16) ^ 1); Set32(bytes, 14, BitConverter.ToUInt32(bytes, 14) ^ 1);
+        using var context = new OfdControlledEditContext(new()); using var input = new MemoryStream(bytes);
+        await Assert.ThrowsAsync<InvalidDataException>(() => new OfdReader().ReadControlledAsync(input, new(), context));
+        Assert.Equal(1, context.Material.ReadEntryAllocations); Assert.Equal(0, context.Material.ReadDomAllocations);
+        using var plain = new MemoryStream(bytes);
+        await Assert.ThrowsAsync<InvalidDataException>(() => new OfdReader().ReadAsync(plain));
+    }
+
+    [Fact]
     public async Task OptionsSnapshotCannotBeRelaxedFromAStreamCallback()
     {
         var bytes = await Source(); var options = new OfdPackageLoadOptions { MaxEntryUncompressedBytes = 1 };

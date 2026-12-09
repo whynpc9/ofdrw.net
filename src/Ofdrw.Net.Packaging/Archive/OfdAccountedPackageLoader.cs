@@ -118,6 +118,9 @@ public sealed partial class OfdPackageLoader
             material.ChargeWork(1, token);
             if (await input.ReadAsync(probe, 0, 1, token).ConfigureAwait(false) != 0)
                 throw new InvalidDataException("OFD entry exceeds its declared expanded length.");
+#if NETSTANDARD2_1_OR_GREATER
+            if (OfdZipCrc32.Compute(bytes) != entry.Crc32) throw new InvalidDataException("OFD entry fails its CRC-32 check.");
+#endif
             material.AssertReadActive(token); material.ReserveReadModel(160, token); result.Add(name, bytes);
             if (ownedAcquisition is not null)
                 OfdOwnedSaveAuthority.RecordActualLoadedEntry(ownedAcquisition, entry.FullName,
