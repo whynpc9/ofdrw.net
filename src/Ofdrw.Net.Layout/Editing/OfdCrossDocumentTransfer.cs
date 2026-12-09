@@ -80,6 +80,10 @@ internal sealed class OfdCrossDocumentTransfer
         var closedTransfer = requireKnownAttributes || element.Clips is not null || element is OfdCompositeElement;
         if (closedTransfer && (element.RenderPaintError is not null || element is OfdImageElement { SourceMediaAmbiguous: true }))
             throw new NotSupportedException("Unresolved source paint or image media cannot be transferred.");
+        // Gradient stops may reference source ColorSpaces that are not remapped.
+        if (closedTransfer && element is OfdPathElement { SourceXml: { } gradientXml } &&
+            OfdXmlEnvelope.Parse(gradientXml).Elements().Any(node => node.Name.LocalName is "FillColor" or "StrokeColor" && OfdPathShading.HasChildPaint(node)))
+            throw new NotSupportedException("Native gradient paint cannot be transferred.");
         if (closedTransfer && element is OfdTextElement sourceText && sourceText.FontResourceId is not null &&
             OfdFontSelection.Resolve(source.Fonts, sourceText) is null)
             throw new NotSupportedException("Unresolved text font cannot be transferred.");

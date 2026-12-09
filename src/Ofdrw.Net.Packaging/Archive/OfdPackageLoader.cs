@@ -103,7 +103,14 @@ public sealed partial class OfdPackageLoader
             {
                 throw new InvalidDataException($"OFD entry '{normalizedName}' has an inconsistent expanded length.");
             }
-            result[normalizedName] = ms.ToArray();
+            var bytes = ms.ToArray();
+#if NETSTANDARD2_1_OR_GREATER
+            if (OfdZipCrc32.Compute(bytes) != entry.Crc32)
+            {
+                throw new InvalidDataException($"OFD entry '{normalizedName}' fails its CRC-32 check.");
+            }
+#endif
+            result[normalizedName] = bytes;
         }
 
         return new OfdPackageArchive(result);

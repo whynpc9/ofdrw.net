@@ -23,7 +23,8 @@ internal static class OfdRenderPreflight
         return exception;
     }
 
-    internal static void Validate(IReadOnlyList<OfdElement> elements)
+    // allowPathFillShading: the caller renders OfdPathShading natively (SVG).
+    internal static void Validate(IReadOnlyList<OfdElement> elements, bool allowPathFillShading = false)
     {
         foreach (var element in elements)
         {
@@ -78,7 +79,16 @@ internal static class OfdRenderPreflight
                         OfdGraphicXmlContract.HasUnsupportedReferences(root, attachmentAction))
                         throw new NotSupportedException("OFD path paint has an unresolved resource reference.");
                     foreach (var color in root.Elements().Where(node => node.Name.LocalName is "FillColor" or "StrokeColor"))
+                    {
+                        if (color.Name.LocalName == "FillColor" && OfdPathShading.HasChildPaint(color))
+                        {
+                            if (!allowPathFillShading)
+                                throw new NotSupportedException("Native OFD gradient fill is outside this renderer's paint profile.");
+                            _ = OfdPathShading.Parse(color);
+                            continue;
+                        }
                         _ = OfdTextPaint.Color(color, OfdColor.Black);
+                    }
                 }
                 catch (Exception paintError) when (paintError is NotSupportedException or InvalidDataException)
                 { throw PaintFailure(paintError.Message); }

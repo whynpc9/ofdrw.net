@@ -119,7 +119,9 @@ public sealed class OfdToSvgConverter
         var imageIndex = 0;
         var objectIndex = 0;
         var elements = OfdPageDrawOrder.Placed(page, package.Options.Namespace, material, cancellationToken).ToList();
-        OfdRenderPreflight.Validate(elements);
+        // M09: native gradients are admitted for standalone SVG only; HTML
+        // preview shares this builder but keeps its own (rejecting) profile.
+        OfdRenderPreflight.Validate(elements, allowPathFillShading: preview is null);
         var renderTexts = new Dictionary<OfdTextElement, OfdTextElement>();
         var previewReserved = new HashSet<OfdElement>();
         void BeforePreviewElement(OfdElement element)
@@ -211,6 +213,14 @@ public sealed class OfdToSvgConverter
                 }
                 var strokeAlpha = path.StrokeColor.Alpha / 255d * style.Alpha;
                 var fillAlpha = (path.FillColor ?? path.StrokeColor).Alpha / 255d * style.Alpha;
+                if (path.Fill && preview is null && OfdPathShading.Read(path) is { } shading)
+                {
+                    var gradientId = $"object-{objectIndex - 1}-gradient";
+                    AddGradient(root, svgNs, gradientId, shading, path.Transform);
+                    pathNode.SetAttributeValue("fill", $"url(#{gradientId})");
+                    // Stop alpha is carried by stop-opacity; the profile requires an opaque FillColor.
+                    fillAlpha = style.Alpha;
+                }
                 if (path.Stroke && strokeAlpha != 1) pathNode.SetAttributeValue("stroke-opacity", OfdNumericFormat.Plain(strokeAlpha));
                 if (path.Fill && fillAlpha != 1) pathNode.SetAttributeValue("fill-opacity", OfdNumericFormat.Plain(fillAlpha));
 
@@ -527,6 +537,45 @@ public sealed class OfdToSvgConverter
                 return value == "c" ? "z" : value;
             });
         return string.Join(" ", tokens);
+    }
+
+    // Gradient geometry is in Boundary-relative millimetres, independent of
+    // the object's CTM, while the path's user space is pre-CTM. Map it back
+    // with the inverse CTM so a circle stays a circle on the page.
+    private static void AddGradient(XElement root, XNamespace ns, string id, OfdPathShading shading, double[]? ctm)
+    {
+        var defs = root.Element(ns + "defs");
+        if (defs is null) { defs = new XElement(ns + "defs"); root.AddFirst(defs); }
+        var gradient = shading.IsRadial
+            ? new XElement(ns + "radialGradient",
+                new XAttribute("cx", OfdNumericFormat.Plain(shading.X1)), new XAttribute("cy", OfdNumericFormat.Plain(shading.Y1)),
+                new XAttribute("r", OfdNumericFormat.Plain(shading.Radius)))
+            : new XElement(ns + "linearGradient",
+                new XAttribute("x1", OfdNumericFormat.Plain(shading.X1)), new XAttribute("y1", OfdNumericFormat.Plain(shading.Y1)),
+                new XAttribute("x2", OfdNumericFormat.Plain(shading.X2)), new XAttribute("y2", OfdNumericFormat.Plain(shading.Y2)));
+        gradient.SetAttributeValue("id", id);
+        gradient.SetAttributeValue("gradientUnits", "userSpaceOnUse");
+        gradient.SetAttributeValue("spreadMethod", "pad");
+        if (ctm is { Length: 6 })
+        {
+            var det = ctm[0] * ctm[3] - ctm[1] * ctm[2];
+            if (!(Math.Abs(det) > 1e-12) || double.IsNaN(det) || double.IsInfinity(det))
+                throw new NotSupportedException("Gradient fill on a path with a singular CTM cannot be exported.");
+            var inverse = new[]
+            {
+                ctm[3] / det, -ctm[1] / det, -ctm[2] / det, ctm[0] / det,
+                (ctm[2] * ctm[5] - ctm[3] * ctm[4]) / det, (ctm[1] * ctm[4] - ctm[0] * ctm[5]) / det
+            };
+            gradient.SetAttributeValue("gradientTransform", $"matrix({string.Join(" ", inverse.Select(value => OfdNumericFormat.Plain(value + 0d)))})");
+        }
+        foreach (var (offset, color) in shading.Stops)
+        {
+            var stop = new XElement(ns + "stop", new XAttribute("offset", OfdNumericFormat.Plain(offset)),
+                new XAttribute("stop-color", ToCssColor(color)));
+            if (color.Alpha != 255) stop.SetAttributeValue("stop-opacity", OfdNumericFormat.Plain(color.Alpha / 255d));
+            gradient.Add(stop);
+        }
+        defs.Add(gradient);
     }
 
     private static string BuildTransform(
