@@ -267,17 +267,16 @@ jobs:
         run: |
           set -euo pipefail
           export LC_ALL=C
-          cd artifacts/nuget
-          sha256sum -- *.nupkg *.snupkg > SHA256SUMS
+          (cd artifacts/nuget && sha256sum -- *.nupkg *.snupkg > SHA256SUMS)
+          mkdir -p artifacts/release-checksums
+          cp artifacts/nuget/{SHA256SUMS,package-manifest.json} \
+            artifacts/release-validation/release-run-provenance.json artifacts/release-checksums/
 
       - name: Upload lightweight release checksums and manifest
         uses: actions/upload-artifact@v4
         with:
           name: release-checksums-${{ github.run_attempt }}
-          path: |
-            artifacts/nuget/SHA256SUMS
-            artifacts/nuget/package-manifest.json
-            artifacts/release-validation/release-run-provenance.json
+          path: artifacts/release-checksums
           if-no-files-found: error
 
       - name: Upload validated packages

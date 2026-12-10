@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = 'https://api.nuget.org/v3-flatcontainer'
 RANGE_THRESHOLD_BYTES = 4 * 1024 * 1024
 SHA256_LINE = re.compile(r'^([0-9a-f]{64})\s+\*?(\S+)$')
+GH_LOG_TIMESTAMP = re.compile(r'^\ufeff?\d{4}-\d{2}-\d{2}T\S+Z\s+')
 
 
 def load_expected_packages(root=ROOT):
@@ -45,10 +46,10 @@ def parse_sha256sums(text):
     """Parse standard sha256sum output into {filename: sha256_hex}."""
     result = {}
     for raw in text.splitlines():
-        line = raw.strip()
-        # Strip optional GitHub Actions timestamp prefix if parsed from job logs.
-        if len(line) > 30 and line[4] == '-' and line[10] == 'T' and ' ' in line:
-            line = line.split(' ', 1)[1].strip()
+        # gh run view --log prefixes lines with job and step names separated by tabs.
+        columns = raw.split('\t', 2)
+        line = (columns[2] if len(columns) == 3 else raw).strip()
+        line = GH_LOG_TIMESTAMP.sub('', line)
         match = SHA256_LINE.fullmatch(line)
         if match:
             result[match.group(2)] = match.group(1)
@@ -66,7 +67,7 @@ def fetch_workflow_checksums(run_id, output_dir):
         # Find the latest release-checksums-* artifact name for this run.
         meta = subprocess.run(
             ['gh', 'api', f'repos/{{owner}}/{{repo}}/actions/runs/{run_id}/artifacts',
-             '--jq', '[.artifacts[] | select(.name | startswith("release-checksums-")) | .name] | last // ""'],
+             '--jq', '[.artifacts[] | select((.expired | not) and (.name | startswith("release-checksums-")))] | max_by(.id).name // ""'],
             cwd=ROOT, capture_output=True, text=True, check=False,
         )
         artifact_name = meta.stdout.strip() if meta.returncode == 0 else ''

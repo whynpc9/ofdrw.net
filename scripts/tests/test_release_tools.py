@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
 
 SCRIPTS = Path(__file__).parents[1]
@@ -44,7 +45,11 @@ class SolutionTestRunnerTests(unittest.TestCase):
 class ReleasePreflightTests(unittest.TestCase):
     def test_current_release_tree_passes_version_consistency(self):
         preflight = load_script('release_preflight', 'release/preflight.py')
-        errors = preflight.check_candidate('0.5.2', ROOT, check_storage=False)
+        props = ET.parse(ROOT / 'Directory.Build.props')
+        prefix = props.findtext('PropertyGroup/VersionPrefix')
+        suffix = props.findtext('PropertyGroup/VersionSuffix')
+        version = f'{prefix}-{suffix}' if suffix else prefix
+        errors = preflight.check_candidate(version, ROOT, check_storage=False)
         self.assertEqual([], errors)
 
     def test_mismatched_version_reports_all_stale_files(self):
@@ -62,15 +67,18 @@ class ReleasePostPublishTests(unittest.TestCase):
         verifier = load_script('verify_public_packages', 'release/verify_public_packages.py')
         d1 = 'a' * 64
         d2 = 'b' * 64
+        d3 = 'c' * 64
         sample = (
             f'2026-12-09T08:23:25.1234567Z {d1}  Ofdrw.Net.Core.0.5.2.nupkg\n'
-            f'{d2} *Ofdrw.Net.Cli.0.5.2.nupkg\n'
+            f'{d2}\t*Ofdrw.Net.Cli.0.5.2.nupkg\n'
+            f'publish\tVerify checksums\t2026-12-09T08:23:25.1234567Z {d3}  Ofdrw.Net.Layout.0.5.2.nupkg\n'
             'unrelated log line\n'
         )
         parsed = verifier.parse_sha256sums(sample)
         self.assertEqual({
             'Ofdrw.Net.Core.0.5.2.nupkg': d1,
             'Ofdrw.Net.Cli.0.5.2.nupkg': d2,
+            'Ofdrw.Net.Layout.0.5.2.nupkg': d3,
         }, parsed)
 
     def test_verify_nupkg_checks_signature_version_commit_and_deps(self):
