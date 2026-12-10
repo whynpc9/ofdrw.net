@@ -39,14 +39,18 @@ trap 'rm -rf "$TASK_DIR"' EXIT
 export DOTNET_CLI_HOME="${DOTNET_CLI_HOME:-$TASK_DIR/dotnet-home}"
 export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
-export DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1
+if [[ "${OFDRW_MSBUILD_PARALLEL:-0}" == "1" ]]; then
+  BUILD_FLAGS=(-m /nodeReuse:false --nologo)
+else
+  export DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1
+  BUILD_FLAGS=(--disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false --nologo)
+fi
 SOURCE_CACHE="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
 # DOTNET_CLI_HOME also changes NuGet's default cache on clean runners. Keep
 # the build cache and the consumer's third-party feed on the same explicit path.
 mkdir -p "$SOURCE_CACHE"
 SOURCE_CACHE="$(cd "$SOURCE_CACHE" && pwd)"
 export NUGET_PACKAGES="$SOURCE_CACHE"
-BUILD_FLAGS=(--disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false --nologo)
 
 if [[ "$CONSUME_ONLY" == false ]]; then
   if [[ "$NO_BUILD" == false ]]; then
@@ -63,10 +67,29 @@ sys.path.insert(0, sys.argv[1])
 from importlib import import_module
 print('\n'.join(import_module('verify-package-artifacts').PACKAGES))
 PY_PACKAGES
-  while IFS= read -r product; do
-    dotnet pack "$ROOT_DIR/src/$product/$product.csproj" -c Release --no-build --no-restore -o "$OUT_DIR" \
-      -p:Version="$VERSION" -p:PackageVersion="$VERSION" "${BUILD_FLAGS[@]}"
-  done < "$TASK_DIR/default-products.txt"
+  if [[ "${OFDRW_MSBUILD_PARALLEL:-0}" == "1" ]]; then
+    python3 - "$ROOT_DIR" "$OUT_DIR" "$VERSION" "$TASK_DIR/default-products.txt" "${BUILD_FLAGS[@]}" <<'PY_PACK_PARALLEL'
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import subprocess, sys
+root, out_dir, version, list_file, *flags = sys.argv[1:]
+products = [line.strip() for line in Path(list_file).read_text().splitlines() if line.strip()]
+def pack_one(product):
+    cmd = ['dotnet', 'pack', f'{root}/src/{product}/{product}.csproj', '-c', 'Release',
+           '--no-build', '--no-restore', '-o', out_dir,
+           f'-p:Version={version}', f'-p:PackageVersion={version}', *flags]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f'dotnet pack failed for {product}:\n{res.stdout}\n{res.stderr}')
+with ThreadPoolExecutor(max_workers=4) as pool:
+    list(pool.map(pack_one, products))
+PY_PACK_PARALLEL
+  else
+    while IFS= read -r product; do
+      dotnet pack "$ROOT_DIR/src/$product/$product.csproj" -c Release --no-build --no-restore -o "$OUT_DIR" \
+        -p:Version="$VERSION" -p:PackageVersion="$VERSION" "${BUILD_FLAGS[@]}"
+    done < "$TASK_DIR/default-products.txt"
+  fi
 fi
 VALIDATION=(python3 "$ROOT_DIR/scripts/verify-package-artifacts.py" "$OUT_DIR" "$VERSION")
 if [[ "$CONSUME_ONLY" == true && -f "$OUT_DIR/package-manifest.json" ]]; then
@@ -129,8 +152,8 @@ PY_TEXT_CHECK
   "$ROOT_DIR/e2e/Ofdrw.Net.Converter.Docx.E2E/testdata/generated-layout.docx" "$RESULT_DIR/cli-native.ofd"
 "$TASK_DIR/tools/ofdrw" ofd-to-image "$RESULT_DIR/cli-native.ofd" "$RESULT_DIR/cli-image.png" --pages 1 --ppm 2
 "$TASK_DIR/tools/ofdrw" image-to-ofd "$RESULT_DIR/cli-image.png" "$RESULT_DIR/cli-image.ofd" --ppm 2 --page-width 220 --page-height 307
-OFDRW_REPO_ROOT="$ROOT_DIR" OFDRW_E2E_OUTPUT_DIR="$RESULT_DIR" dotnet run \
-  --project "$CONSUMER" -c Release --no-build --no-restore
+OFDRW_REPO_ROOT="$ROOT_DIR" OFDRW_E2E_OUTPUT_DIR="$RESULT_DIR" dotnet \
+  "$TASK_DIR/consumer/bin/Release/net10.0/Consumer.dll"
 # The opt-in archival package: a consumer that references Ofdrw.Net.Archival explicitly runs a read-only
 # assessment from the packed bytes, while the Converter consumer above stays free of it.
 mkdir -p "$TASK_DIR/archival-consumer"
@@ -147,7 +170,7 @@ assert f'Ofdrw.Net.Archival/{sys.argv[2]}' in resolved, resolved
 assert all(key.endswith('/' + sys.argv[2]) for key in resolved), resolved
 assert not any(key.startswith('Ofdrw.Net.Converter') for key in resolved), resolved
 PY_ARCHIVAL
-dotnet run --project "$ARCHIVAL_CONSUMER" -c Release --no-build --no-restore -- "$ROOT_DIR" "$RESULT_DIR/archival"
+dotnet "$TASK_DIR/archival-consumer/bin/Release/net10.0/Consumer.dll" "$ROOT_DIR" "$RESULT_DIR/archival"
 # The opt-in medical (OFD-H) package: an explicit reference brings in Medical and Archival, never a converter.
 mkdir -p "$TASK_DIR/medical-consumer"
 cp "$ROOT_DIR/e2e/Ofdrw.Net.Medical.E2E/Program.cs" "$TASK_DIR/medical-consumer/Program.cs"
@@ -163,7 +186,7 @@ assert f'Ofdrw.Net.Medical/{sys.argv[2]}' in resolved and f'Ofdrw.Net.Archival/{
 assert all(key.endswith('/' + sys.argv[2]) for key in resolved), resolved
 assert not any(key.startswith('Ofdrw.Net.Converter') for key in resolved), resolved
 PY_MEDICAL
-dotnet run --project "$MEDICAL_CONSUMER" -c Release --no-build --no-restore -- "$ROOT_DIR" "$RESULT_DIR/medical"
+dotnet "$TASK_DIR/medical-consumer/bin/Release/net10.0/Consumer.dll" "$ROOT_DIR" "$RESULT_DIR/medical"
 # Exercise the production subset backend from the newly packed SDK as well.
 mkdir -p "$TASK_DIR/font-consumer"
 cp "$ROOT_DIR/e2e/Ofdrw.Net.FontSubset.E2E/Program.cs" "$TASK_DIR/font-consumer/Program.cs"
@@ -171,7 +194,7 @@ cp "$ROOT_DIR/e2e/Ofdrw.Net.Converter.Pdf.E2E/Ofdrw.Net.Converter.Pdf.E2E.csproj
 FONT_CONSUMER="$TASK_DIR/font-consumer/Consumer.csproj"
 dotnet restore "$FONT_CONSUMER" --configfile "$TASK_DIR/NuGet.Config" -p:OfdrwPackageVersion="$VERSION" "${BUILD_FLAGS[@]}"
 dotnet build "$FONT_CONSUMER" -c Release --no-restore -p:OfdrwPackageVersion="$VERSION" "${BUILD_FLAGS[@]}"
-dotnet run --project "$FONT_CONSUMER" -c Release --no-build --no-restore -- "$ROOT_DIR" "$RESULT_DIR/font-subset"
+dotnet "$TASK_DIR/font-consumer/bin/Release/net10.0/Consumer.dll" "$ROOT_DIR" "$RESULT_DIR/font-subset"
 
 # The release feed includes the optional HarfBuzz adapter. Restore and run the
 # fixed-font page probe from packages only, so missing native assets or a bad
@@ -233,8 +256,8 @@ receipt.write_text(json.dumps({'sourceSha': subprocess.check_output(
     ['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip(),
     'runtimeTarget': deps['runtimeTarget']['name'], 'packages': items}, indent=2) + '\n')
 PY_TEXT_IDENTITY
-(cd "$ROOT_DIR" && R21_SOURCE_SHA="$(git rev-parse HEAD)" dotnet run \
-  --project "$TEXT_CONSUMER" -c Release --no-build --no-restore -- "$TEXT_OUTPUT")
+(cd "$ROOT_DIR" && R21_SOURCE_SHA="$(git rev-parse HEAD)" dotnet \
+  "$TASK_DIR/text-consumer/bin/Release/net10.0/Consumer.dll" "$TEXT_OUTPUT")
 for sample in ascii han; do
   pdftoppm -f 1 -l 1 -png -singlefile -r 144 \
     "$TEXT_OUTPUT/r21-$sample.pdf" "$TEXT_OUTPUT/r21-$sample-pdf-page"
@@ -296,17 +319,27 @@ assert {item['name'] for item in output['cases']} == {
      'repeated-letter-repeated-word', 'palindrome', 'repeated-letter-long')}
 assert all(item['bytes'] > 0 for item in output['outputs'])
 PY_TEXT_MIXED_CONSUMER
-for sample in av av-kern-off ffi-on ffi-off e-acute a-diaeresis; do
-  pdftoppm -f 1 -l 1 -png -singlefile -r 144 \
-    "$TEXT_OUTPUT/text-$sample.pdf" "$TEXT_OUTPUT/text-$sample-pdf-page"
-  test -s "$TEXT_OUTPUT/text-$sample-pdf-page.png"
-done
-for sample in wide short-words long-upper unequal-latin upper-leading exact-fit \
-  two-word repeated-word two-word-short two-word-swapped two-word-long two-word-exact-fit repeated-letter repeated-letter-two-word repeated-letter-repeated-word palindrome repeated-letter-long; do
-  pdftoppm -f 1 -l 1 -png -singlefile -r 144 \
-    "$TEXT_OUTPUT/text-mixed-$sample.pdf" "$TEXT_OUTPUT/text-mixed-$sample-pdf-page"
-  test -s "$TEXT_OUTPUT/text-mixed-$sample-pdf-page.png"
-done
+python3 - "$TEXT_OUTPUT" <<'PY_RENDER_TEXT_SAMPLES'
+from concurrent.futures import ThreadPoolExecutor
+import os, pathlib, subprocess, sys
+root = pathlib.Path(sys.argv[1])
+jobs = [
+    *(('text-' + s, f'text-{s}-pdf-page') for s in ('av', 'av-kern-off', 'ffi-on', 'ffi-off', 'e-acute', 'a-diaeresis')),
+    *(('text-mixed-' + s, f'text-mixed-{s}-pdf-page') for s in (
+        'wide', 'short-words', 'long-upper', 'unequal-latin', 'upper-leading', 'exact-fit',
+        'two-word', 'repeated-word', 'two-word-short', 'two-word-swapped', 'two-word-long',
+        'two-word-exact-fit', 'repeated-letter', 'repeated-letter-two-word',
+        'repeated-letter-repeated-word', 'palindrome', 'repeated-letter-long')),
+]
+def render(item):
+    src, dst = item
+    subprocess.run(['pdftoppm', '-f', '1', '-l', '1', '-png', '-singlefile', '-r', '144',
+                    str(root / f'{src}.pdf'), str(root / dst)], check=True)
+    out = root / f'{dst}.png'
+    assert out.is_file() and out.stat().st_size > 0, out
+with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2)) as pool:
+    list(pool.map(render, jobs))
+PY_RENDER_TEXT_SAMPLES
 python3 - "$TEXT_OUTPUT" <<'PY_TEXT_PDF_TEXT'
 import json, pathlib, subprocess, sys
 root = pathlib.Path(sys.argv[1])
@@ -341,8 +374,8 @@ TABLE_OUTPUT="$RESULT_DIR/complex-table"
 mkdir -p "$TABLE_OUTPUT"
 dotnet restore "$TABLE_CONSUMER" --configfile "$TASK_DIR/NuGet.Config" "${BUILD_FLAGS[@]}"
 dotnet build "$TABLE_CONSUMER" -c Release --no-restore "${BUILD_FLAGS[@]}"
-R19_SOURCE_SHA="$(git -C "$ROOT_DIR" rev-parse HEAD)" dotnet run \
-  --project "$TABLE_CONSUMER" -c Release --no-build --no-restore -- "$TABLE_OUTPUT"
+R19_SOURCE_SHA="$(git -C "$ROOT_DIR" rev-parse HEAD)" dotnet \
+  "$TASK_DIR/table-consumer/bin/Release/net10.0/Consumer.dll" "$TABLE_OUTPUT"
 # Verify the public attachment-removal API through the same exact local feed.
 mkdir -p "$TASK_DIR/attachment-consumer"
 cp "$ROOT_DIR/e2e/Ofdrw.Net.AttachmentCleanup.E2E/Program.cs" "$TASK_DIR/attachment-consumer/Program.cs"

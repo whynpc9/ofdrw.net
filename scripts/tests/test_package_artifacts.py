@@ -193,14 +193,14 @@ class PackageArtifactsTests(unittest.TestCase):
         self.assertFalse(marker.exists(), 'Generator failure must stop before accepting stale packages')
         self.assertEqual(['restore', 'build'], [line.split()[0] for line in calls.read_text().splitlines()])
 
-    def _run_release_pack_step(self, fail_generation):
+    def _run_release_pack_step(self, fail_generation, parallel=False):
         workflow = (Path(__file__).parents[2] / '.github/workflows/publish-nuget.yml').read_text()
         step = workflow.split('      - name: Pack SDK packages\n', 1)[1].split('      - name:', 1)[0]
         block = textwrap.dedent(step.split('        run: |\n', 1)[1])
         block = block.replace('${{ env.PACKAGE_VERSION }}', self.version)
         repo = self.root / 'release-repo'
         scripts = repo / 'scripts'
-        scripts.mkdir(parents=True)
+        scripts.mkdir(parents=True, exist_ok=True)
         validator = (Path(__file__).parents[1] / 'verify-package-artifacts.py').read_text()
         if fail_generation:
             validator += "\nif __name__ != '__main__':\n    raise RuntimeError('injected release product list failure')\n"
@@ -208,16 +208,19 @@ class PackageArtifactsTests(unittest.TestCase):
         # Preserve a complete old release feed; generator failure must prevent
         # pack/validation/publication despite these apparently usable artifacts.
         feed = repo / 'artifacts/nuget'
-        feed.mkdir(parents=True)
+        feed.mkdir(parents=True, exist_ok=True)
         for package in self.root.glob('*.nupkg'):
             shutil.copyfile(package, feed / package.name)
         tools = self.root / 'release-tools'
-        tools.mkdir()
-        calls = self.root / 'release-calls'
+        tools.mkdir(exist_ok=True)
+        calls = self.root / ('release-calls-parallel' if parallel else 'release-calls')
+        if calls.exists():
+            calls.unlink()
         dotnet = tools / 'dotnet'
         dotnet.write_text("#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$TASK_CALLS\"\nexit 0\n")
         dotnet.chmod(0o755)
-        env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH'], TASK_CALLS=str(calls))
+        env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH'], TASK_CALLS=str(calls),
+                   OFDRW_MSBUILD_PARALLEL='1' if parallel else '0')
         result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', block], cwd=repo, env=env, capture_output=True, text=True)
         return result, calls.read_text().splitlines() if calls.exists() else []
 
@@ -226,6 +229,15 @@ class PackageArtifactsTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(14, len(calls))
         self.assertEqual([f'pack src/{name}/{name}.csproj' for name in packages.PACKAGES], [' '.join(call.split()[:2]) for call in calls])
+        self.assertTrue(all('Crypto.Password' not in call and 'nuget push' not in call for call in calls))
+        self.assertTrue(all(f'-p:PackageVersion={self.version}' in call and '-o artifacts/nuget' in call for call in calls))
+
+    def test_release_pack_step_parallel_uses_exact_default_products(self):
+        result, calls = self._run_release_pack_step(False, parallel=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(14, len(calls))
+        self.assertEqual(sorted(f'pack src/{name}/{name}.csproj' for name in packages.PACKAGES),
+                         sorted(' '.join(call.split()[:2]) for call in calls))
         self.assertTrue(all('Crypto.Password' not in call and 'nuget push' not in call for call in calls))
         self.assertTrue(all(f'-p:PackageVersion={self.version}' in call and '-o artifacts/nuget' in call for call in calls))
 

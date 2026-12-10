@@ -4,13 +4,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-try:
-    import fontTools
-except ImportError:
-    fontTools = None
-
-
-@unittest.skipUnless(fontTools, 'fonttools required for CI font tests')
 class FontCacheTests(unittest.TestCase):
     def test_only_pinned_bytes_are_accepted_and_install_is_offline(self):
         spec = importlib.util.spec_from_file_location('ci_font', Path(__file__).parents[1] / 'install-ci-fonts.py')

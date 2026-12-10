@@ -9,9 +9,14 @@ mkdir -p "$OUTPUT_DIR/feed" "$OUTPUT_DIR/output"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"; DEFAULT_FEED="$(cd "$DEFAULT_FEED" && pwd)"
 TASK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ofd-pdf-vector-consumer.XXXXXX")"
 trap 'rm -rf "$TASK_DIR"' EXIT
-export DOTNET_CLI_HOME="${DOTNET_CLI_HOME:-$TASK_DIR/dotnet-home}" DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1
+export DOTNET_CLI_HOME="${DOTNET_CLI_HOME:-$TASK_DIR/dotnet-home}" DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
 SOURCE_CACHE="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
-FLAGS=(--disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false --nologo)
+if [[ "${OFDRW_MSBUILD_PARALLEL:-0}" == "1" ]]; then
+  FLAGS=(-m /nodeReuse:false --nologo)
+else
+  export DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1
+  FLAGS=(--disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false --nologo)
+fi
 python3 "$ROOT_DIR/scripts/verify-package-artifacts.py" "$DEFAULT_FEED" "$VERSION" --verify-manifest
 cp "$DEFAULT_FEED"/*.nupkg "$OUTPUT_DIR/feed/"
 for product in Ofdrw.Net.Graphics.SkiaSharp Ofdrw.Net.Converter.Pdf.Vector; do
@@ -52,17 +57,43 @@ assets=json.loads((root/'consumer.assets.json').read_text())
 if any(v['type']=='project' for v in assets['libraries'].values()): raise ValueError('Consumer used project references')
 (root/'package-manifest.json').write_text(json.dumps({'version':version,'status':'passed','consumer':'fresh cache, PackageReference only','packages':packages},indent=2)+'\n')
 PY
-for name in same-source dual vector fallback-source fallback image-absent-source image-absent image-false-source image-false image-true-source image-true image-flags-mixed no-op-source no-op no-content-source no-content closed-point-source closed-point singular-source singular precision-source precision encoding-stream-source encoding-stream cid-map-stream-source cid-map-stream indexed-image-source indexed-image indexed-absent-source indexed-absent indexed-false-source indexed-false indexed-true-source indexed-true indexed-image-clipped-source indexed-image-clipped text-precision-source text-precision budget-ordering-source budget-ordering writer-accuracy-source writer-accuracy r06-frame-source r06-frame r06-mixed-source r06-mixed r06-cid-map-source r06-cid-map r06-winansi-source r06-winansi; do
-  if [[ "$name" == r06-frame-source ]]; then
-    pdftoppm -cropbox -r 144 -png "$OUTPUT_DIR/output/$name.pdf" "$OUTPUT_DIR/output/$name" >/dev/null 2>&1
-  else
-    pdftoppm -r 144 -png "$OUTPUT_DIR/output/$name.pdf" "$OUTPUT_DIR/output/$name" >/dev/null 2>&1
-  fi
-done
 python3 - "$OUTPUT_DIR/fontconfig.xml" "$FONT_DIR" "$OUTPUT_DIR/font-cache" <<'PY'
 import sys,xml.etree.ElementTree as ET
 root=ET.Element('fontconfig'); ET.SubElement(root,'dir').text=sys.argv[2]; ET.SubElement(root,'cachedir').text=sys.argv[3]
 ET.ElementTree(root).write(sys.argv[1],encoding='utf-8',xml_declaration=True)
 PY
-for svg in "$OUTPUT_DIR/output/"*.svg; do FONTCONFIG_FILE="$OUTPUT_DIR/fontconfig.xml" rsvg-convert --background-color white -w 840 "$svg" -o "${svg%.svg}-svg.png"; done
+python3 - "$OUTPUT_DIR/output" "$OUTPUT_DIR/fontconfig.xml" <<'PY_RENDER'
+from concurrent.futures import ThreadPoolExecutor
+import os, pathlib, subprocess, sys
+out = pathlib.Path(sys.argv[1])
+fontconfig = sys.argv[2]
+pdf_names = [
+    'same-source', 'dual', 'vector', 'fallback-source', 'fallback',
+    'image-absent-source', 'image-absent', 'image-false-source', 'image-false',
+    'image-true-source', 'image-true', 'image-flags-mixed',
+    'no-op-source', 'no-op', 'no-content-source', 'no-content',
+    'closed-point-source', 'closed-point', 'singular-source', 'singular',
+    'precision-source', 'precision', 'encoding-stream-source', 'encoding-stream',
+    'cid-map-stream-source', 'cid-map-stream', 'indexed-image-source', 'indexed-image',
+    'indexed-absent-source', 'indexed-absent', 'indexed-false-source', 'indexed-false',
+    'indexed-true-source', 'indexed-true', 'indexed-image-clipped-source', 'indexed-image-clipped',
+    'text-precision-source', 'text-precision', 'budget-ordering-source', 'budget-ordering',
+    'writer-accuracy-source', 'writer-accuracy', 'r06-frame-source', 'r06-frame',
+    'r06-mixed-source', 'r06-mixed', 'r06-cid-map-source', 'r06-cid-map',
+    'r06-winansi-source', 'r06-winansi',
+]
+def render_pdf(name):
+    cmd = ['pdftoppm'] + (['-cropbox'] if name == 'r06-frame-source' else []) + [
+        '-r', '144', '-png', str(out / f'{name}.pdf'), str(out / name)]
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+svg_env = dict(os.environ, FONTCONFIG_FILE=fontconfig)
+def render_svg(svg):
+    subprocess.run(['rsvg-convert', '--background-color', 'white', '-w', '840',
+                    str(svg), '-o', str(svg.with_name(svg.stem + '-svg.png'))],
+                   check=True, env=svg_env)
+workers = min(4, os.cpu_count() or 2)
+with ThreadPoolExecutor(max_workers=workers) as pool:
+    list(pool.map(render_pdf, pdf_names))
+    list(pool.map(render_svg, sorted(out.glob('*.svg'))))
+PY_RENDER
 python3 "$ROOT_DIR/scripts/verify-pdf-vector-evidence.py" "$OUTPUT_DIR/output"

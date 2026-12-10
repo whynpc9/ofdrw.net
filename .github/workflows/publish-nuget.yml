@@ -15,20 +15,17 @@ on:
 # Fetch fixtures explicitly; historical evidence is optional.
 env:
   GIT_LFS_SKIP_SMUDGE: "1"
+  OFDRW_MSBUILD_PARALLEL: "1"
 
 concurrency:
   group: publish-nuget-${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  validate:
+  resolve:
+    name: Resolve release tag and CI checks
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      DOTNET_CLI_HOME: ${{ github.workspace }}/artifacts/dotnet-home
-      NUGET_PACKAGES: ${{ github.workspace }}/artifacts/nuget-cache
-      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
-      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
@@ -36,8 +33,7 @@ jobs:
     outputs:
       package_version: ${{ steps.release.outputs.package_version }}
       tag: ${{ steps.release.outputs.tag }}
-      artifact_id: ${{ steps.release-packages.outputs.artifact-id }}
-
+      commit: ${{ steps.release.outputs.commit }}
     steps:
       - name: Resolve existing release tag
         id: release
@@ -76,30 +72,7 @@ jobs:
             exit 1
           fi
           printf '%s\n' "tag=$TAG_NAME" "package_version=$PACKAGE_VERSION" "commit=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
-          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> "$GITHUB_ENV"
           echo "Resolved $TAG_NAME to $COMMIT_SHA (package $PACKAGE_VERSION)."
-
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.release.outputs.commit }}
-          lfs: false
-
-      - name: Record release run provenance
-        shell: bash
-        env:
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-          RELEASE_COMMIT: ${{ steps.release.outputs.commit }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
-          mkdir -p artifacts/release-validation
-          python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-          keys = ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA", "GITHUB_WORKFLOW_SHA", "RELEASE_TAG", "RELEASE_COMMIT")
-          Path("artifacts/release-validation/release-run-provenance.json").write_text(
-              json.dumps({key: os.environ[key] for key in keys}, indent=2) + "\n")
-          PY
 
       - name: Require CI and SES success on the release commit
         shell: bash
@@ -128,15 +101,80 @@ jobs:
           require_check ci.yml "CI complete"
           # SES interop now runs inside "CI complete" (Linux package-e2e). Release commits
           # that predate that change still carry the separate workflow and need its check.
-          if [[ -f .github/workflows/ses-interop.yml ]]; then
+          workflows="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$RELEASE_COMMIT:.github/workflows" --jq '.tree[].path')"
+          if grep -Fxq 'ses-interop.yml' <<< "$workflows"; then
             require_check ses-interop.yml ses-interop
           fi
 
-      # Plain pull, not ./.github/actions/lfs-fixtures: local actions resolve from the
-      # checked-out release commit, and older tags used by manual recovery lack it.
+  validate:
+    name: Build, pack, and consume release artifacts
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PACKAGE_VERSION: ${{ needs.resolve.outputs.package_version }}
+      DOTNET_CLI_HOME: ${{ github.workspace }}/artifacts/dotnet-home
+      NUGET_PACKAGES: ${{ github.workspace }}/artifacts/nuget-cache
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    permissions:
+      contents: read
+    outputs:
+      package_version: ${{ needs.resolve.outputs.package_version }}
+      tag: ${{ needs.resolve.outputs.tag }}
+      artifact_id: ${{ steps.release-packages.outputs.artifact-id }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          lfs: false
+
+      - name: Record release run provenance
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          mkdir -p artifacts/release-validation
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          keys = ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA", "GITHUB_WORKFLOW_SHA", "RELEASE_TAG", "RELEASE_COMMIT")
+          Path("artifacts/release-validation/release-run-provenance.json").write_text(
+              json.dumps({key: os.environ[key] for key in keys}, indent=2) + "\n")
+          PY
+
+      # Inline remote cache restore (matching .github/actions/lfs-fixtures keys) so
+      # older recovery tags that lack the composite action still work and new tags get cache hits.
+      - name: Compute LFS fixture cache key
+        id: lfs-key
+        shell: bash
+        run: |
+          set -euo pipefail
+          list=.git/lfs-fixture-oids.txt
+          git lfs ls-files --long --include="e2e/**,tests/**" --exclude="" | tr -d '\r' | cut -d' ' -f1 | LC_ALL=C sort -u > "$list"
+          prefix="lfs-fixtures-v1-$(printf '%s' 'e2e/**,tests/**' | sha256sum | cut -c1-16)-"
+          digest="$(sha256sum < "$list" | cut -d' ' -f1)"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "key=$prefix$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached LFS fixture objects
+        uses: actions/cache/restore@v4
+        with:
+          path: .git/lfs/objects
+          key: ${{ steps.lfs-key.outputs.key }}
+          restore-keys: ${{ steps.lfs-key.outputs.prefix }}
+          enableCrossOsArchive: true
+
       - name: Fetch test fixtures from LFS
         shell: bash
         run: git lfs pull --include="e2e/**,tests/**" --exclude=""
+
+      - name: Require candidate-bound macOS Preview acceptance
+        run: python3 scripts/verify-preview-record.py "${{ env.PACKAGE_VERSION }}"
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -144,10 +182,10 @@ jobs:
           dotnet-version: "10.0.x"
       - uses: ./.github/actions/nuget-cache
 
-      - name: Install document conversion dependencies
+      - name: Install visual validation tools
         uses: ./.github/actions/linux-tools
         with:
-          packages: libreoffice-writer poppler-utils imagemagick librsvg2-bin zstd
+          packages: poppler-utils imagemagick librsvg2-bin zstd
 
       - uses: actions/setup-python@v5
         with:
@@ -157,7 +195,7 @@ jobs:
         uses: ./.github/actions/ci-font
 
       - name: Restore
-        run: dotnet restore Ofdrw.Net.sln --disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false
+        run: dotnet restore Ofdrw.Net.sln -m /nodeReuse:false --nologo
 
       - name: Reject NuGet advisories outside the allowlist
         run: python3 scripts/check-nuget-advisories.py
@@ -171,12 +209,6 @@ jobs:
       - name: Build and reject new undocumented public API
         run: python3 scripts/check-public-api-docs.py --package-version "${{ env.PACKAGE_VERSION }}"
 
-      - name: Run mandatory original-font geometry and replacement tests without skips
-        run: python3 scripts/run-trusted-font-tests.py --no-build --results-directory artifacts/release-trusted-font-tests
-
-      - name: Test
-        run: dotnet test Ofdrw.Net.sln -c Release --no-build --verbosity minimal --disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false
-
       - name: Pack SDK packages
         shell: bash
         run: |
@@ -188,9 +220,29 @@ jobs:
           from importlib import import_module
           print('\n'.join(import_module('verify-package-artifacts').PACKAGES))
           PY_PACKAGES
-          while IFS= read -r product; do
-            dotnet pack "src/$product/$product.csproj" -c Release --no-build --no-restore -o artifacts/nuget -p:Version=${{ env.PACKAGE_VERSION }} -p:PackageVersion=${{ env.PACKAGE_VERSION }} --disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false
-          done < "$DEFAULT_PRODUCT_LIST"
+          if [[ "${OFDRW_MSBUILD_PARALLEL:-0}" == "1" ]]; then
+            python3 - "$DEFAULT_PRODUCT_LIST" "${{ env.PACKAGE_VERSION }}" <<'PY_PACK_RELEASE'
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          import subprocess, sys
+          products = [line.strip() for line in Path(sys.argv[1]).read_text().splitlines() if line.strip()]
+          version = sys.argv[2]
+          def pack_one(product):
+              cmd = ['dotnet', 'pack', f'src/{product}/{product}.csproj', '-c', 'Release',
+                     '--no-build', '--no-restore', '-o', 'artifacts/nuget',
+                     f'-p:Version={version}', f'-p:PackageVersion={version}',
+                     '-m', '/nodeReuse:false', '--nologo']
+              res = subprocess.run(cmd, capture_output=True, text=True)
+              if res.returncode != 0:
+                  raise RuntimeError(f'dotnet pack failed for {product}:\n{res.stdout}\n{res.stderr}')
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              list(pool.map(pack_one, products))
+          PY_PACK_RELEASE
+          else
+            while IFS= read -r product; do
+              dotnet pack "src/$product/$product.csproj" -c Release --no-build --no-restore -o artifacts/nuget -p:Version=${{ env.PACKAGE_VERSION }} -p:PackageVersion=${{ env.PACKAGE_VERSION }} --disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false
+            done < "$DEFAULT_PRODUCT_LIST"
+          fi
 
       - name: Consume the exact release artifacts
         run: ./scripts/run-converter-package-e2e.sh "${{ env.PACKAGE_VERSION }}" --consume-only --packages-dir artifacts/nuget --output-dir artifacts/release-validation
@@ -202,14 +254,10 @@ jobs:
           name: release-validation-${{ github.run_attempt }}
           path: |
             artifacts/release-validation
-            artifacts/release-trusted-font-tests
             artifacts/nuget/package-manifest.json
 
       - name: List artifacts
         run: ls -lh artifacts/nuget
-
-      - name: Require candidate-bound macOS Preview acceptance
-        run: python3 scripts/verify-preview-record.py "${{ env.PACKAGE_VERSION }}"
 
       - name: Verify package manifest
         run: python3 scripts/verify-package-artifacts.py artifacts/nuget "${{ env.PACKAGE_VERSION }}" --verify-manifest
@@ -221,6 +269,16 @@ jobs:
           export LC_ALL=C
           cd artifacts/nuget
           sha256sum -- *.nupkg *.snupkg > SHA256SUMS
+
+      - name: Upload lightweight release checksums and manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-checksums-${{ github.run_attempt }}
+          path: |
+            artifacts/nuget/SHA256SUMS
+            artifacts/nuget/package-manifest.json
+            artifacts/release-validation/release-run-provenance.json
+          if-no-files-found: error
 
       - name: Upload validated packages
         id: release-packages
@@ -234,8 +292,164 @@ jobs:
             artifacts/nuget/SHA256SUMS
           if-no-files-found: error
 
+  validate-managed-tests:
+    name: Run managed release test suite
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DOTNET_CLI_HOME: ${{ github.workspace }}/artifacts/dotnet-home
+      NUGET_PACKAGES: ${{ github.workspace }}/artifacts/nuget-cache
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          lfs: false
+
+      - name: Compute LFS fixture cache key
+        id: lfs-key
+        shell: bash
+        run: |
+          set -euo pipefail
+          list=.git/lfs-fixture-oids.txt
+          git lfs ls-files --long --include="e2e/**,tests/**" --exclude="" | tr -d '\r' | cut -d' ' -f1 | LC_ALL=C sort -u > "$list"
+          prefix="lfs-fixtures-v1-$(printf '%s' 'e2e/**,tests/**' | sha256sum | cut -c1-16)-"
+          digest="$(sha256sum < "$list" | cut -d' ' -f1)"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "key=$prefix$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached LFS fixture objects
+        uses: actions/cache/restore@v4
+        with:
+          path: .git/lfs/objects
+          key: ${{ steps.lfs-key.outputs.key }}
+          restore-keys: ${{ steps.lfs-key.outputs.prefix }}
+          enableCrossOsArchive: true
+
+      - name: Fetch test fixtures from LFS
+        shell: bash
+        run: git lfs pull --include="e2e/**,tests/**" --exclude=""
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - uses: ./.github/actions/nuget-cache
+
+      - name: Install Poppler for PDF import tests
+        uses: ./.github/actions/linux-tools
+        with:
+          packages: poppler-utils
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deterministic CJK font
+        uses: ./.github/actions/ci-font
+
+      - name: Build and test managed assemblies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f scripts/run-solution-tests.py ]]; then
+            dotnet build Ofdrw.Net.sln -c Release -m /nodeReuse:false --nologo
+            python3 scripts/run-solution-tests.py --bucket parallel --no-build --no-restore --parallel
+          else
+            echo "Legacy release commit without scripts/run-solution-tests.py; full suite runs in validate-office-tests."
+          fi
+
+  validate-office-tests:
+    name: Run Office, process, and trusted-font release tests
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DOTNET_CLI_HOME: ${{ github.workspace }}/artifacts/dotnet-home
+      NUGET_PACKAGES: ${{ github.workspace }}/artifacts/nuget-cache
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          lfs: false
+
+      - name: Compute LFS fixture cache key
+        id: lfs-key
+        shell: bash
+        run: |
+          set -euo pipefail
+          list=.git/lfs-fixture-oids.txt
+          git lfs ls-files --long --include="e2e/**,tests/**" --exclude="" | tr -d '\r' | cut -d' ' -f1 | LC_ALL=C sort -u > "$list"
+          prefix="lfs-fixtures-v1-$(printf '%s' 'e2e/**,tests/**' | sha256sum | cut -c1-16)-"
+          digest="$(sha256sum < "$list" | cut -d' ' -f1)"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "key=$prefix$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached LFS fixture objects
+        uses: actions/cache/restore@v4
+        with:
+          path: .git/lfs/objects
+          key: ${{ steps.lfs-key.outputs.key }}
+          restore-keys: ${{ steps.lfs-key.outputs.prefix }}
+          enableCrossOsArchive: true
+
+      - name: Fetch test fixtures from LFS
+        shell: bash
+        run: git lfs pull --include="e2e/**,tests/**" --exclude=""
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - uses: ./.github/actions/nuget-cache
+
+      - name: Install document conversion dependencies
+        uses: ./.github/actions/linux-tools
+        with:
+          packages: libreoffice-writer poppler-utils
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deterministic CJK font
+        uses: ./.github/actions/ci-font
+
+      - name: Build solution
+        run: dotnet build Ofdrw.Net.sln -c Release -m /nodeReuse:false --nologo
+
+      - name: Run mandatory original-font geometry and replacement tests without skips
+        run: python3 scripts/run-trusted-font-tests.py --no-build --results-directory artifacts/release-trusted-font-tests
+
+      - name: Test isolated Office and process assemblies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f scripts/run-solution-tests.py ]]; then
+            python3 scripts/run-solution-tests.py --bucket isolated --no-build --no-restore
+          else
+            dotnet test Ofdrw.Net.sln -c Release --no-build --verbosity minimal --disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false
+          fi
+
+      - name: Upload trusted-font release test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-trusted-font-tests-${{ github.run_attempt }}
+          path: artifacts/release-trusted-font-tests
+
   publish:
-    needs: validate
+    needs: [resolve, validate, validate-managed-tests, validate-office-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -269,6 +483,15 @@ jobs:
           # Recompute the whole inventory to reject extra packages as well as changed or missing files.
           sha256sum -- *.nupkg *.snupkg | diff -u SHA256SUMS -
           echo "Verified package files for $RELEASE_TAG (version $PACKAGE_VERSION)."
+          echo "=== SHA256SUMS ==="
+          cat SHA256SUMS
+          {
+            echo "## Published package SHA-256 ($RELEASE_TAG / $PACKAGE_VERSION)"
+            echo ""
+            echo '```text'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: NuGet login (OIDC)
         id: nuget-login
@@ -281,6 +504,23 @@ jobs:
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
-          for package in packages/*.nupkg; do
-            dotnet nuget push "$package" --source "https://api.nuget.org/v3/index.json" --api-key "$NUGET_API_KEY" --skip-duplicate
-          done
+          set -euo pipefail
+          python3 - <<'PY_PUSH'
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          import os, subprocess
+          api_key = os.environ['NUGET_API_KEY']
+          packages = sorted(Path('packages').glob('*.nupkg'))
+          assert packages, 'No .nupkg files found to publish'
+          def push_one(pkg):
+              cmd = ['dotnet', 'nuget', 'push', str(pkg),
+                     '--source', 'https://api.nuget.org/v3/index.json',
+                     '--api-key', api_key, '--skip-duplicate']
+              res = subprocess.run(cmd, capture_output=True, text=True)
+              if res.returncode != 0:
+                  raise RuntimeError(f'Push failed for {pkg.name}:\n{res.stdout}\n{res.stderr}')
+              return pkg.name
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              for name in pool.map(push_one, packages):
+                  print(f'Published {name}', flush=True)
+          PY_PUSH

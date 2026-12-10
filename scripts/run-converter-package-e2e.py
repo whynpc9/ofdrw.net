@@ -20,7 +20,10 @@ import time
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-FLAGS = ['--disable-build-servers', '-m:1', '/nodeReuse:false', '/p:UseSharedCompilation=false', '--nologo']
+PARALLEL_BUILD = os.environ.get('OFDRW_MSBUILD_PARALLEL') == '1'
+FLAGS = ['-m', '/nodeReuse:false', '--nologo'] if PARALLEL_BUILD else [
+    '--disable-build-servers', '-m:1', '/nodeReuse:false', '/p:UseSharedCompilation=false', '--nologo'
+]
 
 
 def main():
@@ -56,9 +59,11 @@ def main():
         cache = Path(env.get('NUGET_PACKAGES', Path.home() / '.nuget/packages')).resolve()
         cache.mkdir(parents=True, exist_ok=True)
         env.update(DOTNET_CLI_HOME=str(task / 'dotnet-home'), DOTNET_SKIP_FIRST_TIME_EXPERIENCE='1',
-                   DOTNET_CLI_TELEMETRY_OPTOUT='1', DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER='1',
+                   DOTNET_CLI_TELEMETRY_OPTOUT='1',
                    NUGET_PACKAGES=str(cache), OFDRW_REPO_ROOT=str(ROOT), OFDRW_E2E_OUTPUT_DIR=str(output),
                    OFDRW_SOURCE_SHA=summary['sourceSha'])
+        if not PARALLEL_BUILD:
+            env['DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER'] = '1'
         dotnet = env.get('OFDRW_DOTNET') or shutil.which('dotnet')
         if not dotnet:
             raise RuntimeError('dotnet is required')
@@ -213,7 +218,7 @@ def main():
             arguments = ['--visual-corpus-only'] if options.visual_corpus_only else []
             if options.capture_visual_baseline:
                 arguments.append('--capture-visual-baseline')
-            dn('run', '--project', project, '-c', 'Release', '--no-build', '--no-restore', '--', *arguments)
+            dn(project.parent / 'bin/Release/net10.0/Consumer.dll', *arguments)
             if not options.visual_corpus_only:
                 # Opt-in archival package: only an explicit reference brings it in.
                 archival_project = consumer('Ofdrw.Net.Archival.E2E', 'archival-consumer')
@@ -223,7 +228,7 @@ def main():
                 if f'Ofdrw.Net.Archival/{options.version}' not in archival_resolved or \
                         any(key.startswith('Ofdrw.Net.Converter') for key in archival_resolved):
                     raise RuntimeError(f'Unexpected archival consumer closure: {sorted(archival_resolved)}')
-                dn('run', '--project', archival_project, '-c', 'Release', '--no-build', '--no-restore', '--', ROOT, output / 'archival')
+                dn(archival_project.parent / 'bin/Release/net10.0/Consumer.dll', ROOT, output / 'archival')
                 medical_project = consumer('Ofdrw.Net.Medical.E2E', 'medical-consumer')
                 medical_deps = json.loads((medical_project.parent / 'bin/Release/net10.0/Consumer.deps.json').read_text(encoding='utf-8'))
                 medical_resolved = {key for key in medical_deps['targets'][medical_deps['runtimeTarget']['name']]
@@ -231,17 +236,16 @@ def main():
                 if f'Ofdrw.Net.Medical/{options.version}' not in medical_resolved or \
                         any(key.startswith('Ofdrw.Net.Converter') for key in medical_resolved):
                     raise RuntimeError(f'Unexpected medical consumer closure: {sorted(medical_resolved)}')
-                dn('run', '--project', medical_project, '-c', 'Release', '--no-build', '--no-restore', '--', ROOT, output / 'medical')
+                dn(medical_project.parent / 'bin/Release/net10.0/Consumer.dll', ROOT, output / 'medical')
                 font_project = consumer('Ofdrw.Net.FontSubset.E2E', 'font-consumer')
-                dn('run', '--project', font_project, '-c', 'Release', '--no-build', '--no-restore', '--', ROOT, output / 'font-subset')
+                dn(font_project.parent / 'bin/Release/net10.0/Consumer.dll', ROOT, output / 'font-subset')
                 text_project = consumer('Ofdrw.Net.Text.HarfBuzz.E2E', 'text-consumer')
                 verify_runtime_identity(text_project, 'runtime-identities-text.json',
                                         {'Ofdrw.Net.Core', 'Ofdrw.Net.Layout', 'Ofdrw.Net.Text.HarfBuzz',
                                          'Ofdrw.Net.Packaging', 'Ofdrw.Net.Reader', 'Ofdrw.Net.Converter.Pdf',
                                          'Ofdrw.Net.Converter.Svg'})
                 env['R21_SOURCE_SHA'] = summary['sourceSha']
-                dn('run', '--project', text_project, '-c', 'Release', '--no-build', '--no-restore', '--',
-                   output / 'text-prelayout')
+                dn(text_project.parent / 'bin/Release/net10.0/Consumer.dll', output / 'text-prelayout')
             env['NUGET_PACKAGES'] = str(cache)
             run(validation + ['--verify-manifest'])
             shutil.copyfile(feed / 'package-manifest.json', output / 'package-manifest.json')

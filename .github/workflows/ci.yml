@@ -33,8 +33,11 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   OFDRW_AUDIT025_DIAGNOSTICS_DIRECTORY: ${{ github.workspace }}/artifacts/audit025-diagnostics
   OFDRW_SKIA_DIAGNOSTICS_DIRECTORY: ${{ github.workspace }}/artifacts/skia-font-diagnostics
-  # Node flag of the three full-solution `dotnet test` steps. Only a manual
-  # parallel_tests trial changes it; pushes, PRs and default dispatches keep -m:1.
+  # Hosted CI runners are multi-core VMs (not the Codex sandbox), so allow
+  # multi-node MSBuild and shared compilation within each build step.
+  OFDRW_MSBUILD_PARALLEL: "1"
+  # Node flag for the manual full-solution parallel_tests trial. Default CI
+  # runs scripts/run-solution-tests.py --parallel (safe two-bucket split).
   OFDRW_SOLUTION_TEST_NODES: ${{ inputs.parallel_tests && '-m' || '-m:1' }}
 
 jobs:
@@ -137,7 +140,7 @@ jobs:
         run: python scripts/check-repository-storage.py --require-materialized e2e --require-materialized tests
 
       - name: Restore
-        run: dotnet restore Ofdrw.Net.sln --disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false
+        run: dotnet restore Ofdrw.Net.sln -m /nodeReuse:false --nologo
 
       - name: Reject NuGet advisories outside the reviewed allowlist
         run: python3 scripts/check-nuget-advisories.py
@@ -164,8 +167,7 @@ jobs:
         run: python3 scripts/check-public-api-docs.py --package-version ${{ env.OFDRW_CI_PACKAGE_VERSION }}
 
       # No-Office leg: engine auto-selection and fallback while neither Word nor
-      # LibreOffice is installed. Every other test also runs in the full Test step
-      # below, against the same build, after the tools are installed.
+      # LibreOffice is installed on this runner.
       - name: Test BuiltIn without office applications
         run: |
           # Same locations as LibreOfficeExecutableResolver on Linux.
@@ -177,28 +179,93 @@ jobs:
           dotnet test tests/Ofdrw.Net.Converter.Docx.Tests/Ofdrw.Net.Converter.Docx.Tests.csproj -c Release --no-build --no-restore --filter "FullyQualifiedName~BuiltIn|FullyQualifiedName~Auto|FullyQualifiedName~Native|FullyQualifiedName~DualLayer" --logger trx --results-directory artifacts/no-office-tests --disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false
 
       - name: Run Auto without Word or LibreOffice
-        run: dotnet run --project src/Ofdrw.Net.Cli/Ofdrw.Net.Cli.csproj -c Release --no-build --no-restore -- docx-to-pdf e2e/Ofdrw.Net.Converter.Docx.E2E/testdata/generated-layout.docx "${{ runner.temp }}/builtin-auto.pdf" --docx-engine auto
+        run: dotnet src/Ofdrw.Net.Cli/bin/Release/net10.0/Ofdrw.Net.Cli.dll docx-to-pdf e2e/Ofdrw.Net.Converter.Docx.E2E/testdata/generated-layout.docx "${{ runner.temp }}/builtin-auto.pdf" --docx-engine auto
+
+      # Pack candidate right after the verified Release build so Linux, Windows,
+      # macOS, and optional package consumers run in parallel with linux-test.
+      - name: Pack candidate from the tested Release build
+        run: ./scripts/run-converter-package-e2e.sh ${{ env.OFDRW_CI_PACKAGE_VERSION }} --pack-only --no-build
+
+      # Optional package: kept out of the default candidate feed.
+      - name: Pack optional SES interop package from the tested Release build
+        run: dotnet pack src/Ofdrw.Net.Signatures.SesInterop/Ofdrw.Net.Signatures.SesInterop.csproj -c Release --no-build --no-restore -o artifacts/ses-interop-candidate -p:Version=${{ env.OFDRW_CI_PACKAGE_VERSION }} -p:PackageVersion=${{ env.OFDRW_CI_PACKAGE_VERSION }} -m /nodeReuse:false --nologo
+
+      - name: Upload exact candidate packages
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          name: candidate-packages
+          compression-level: 0 # nupkg/snupkg payloads are already compressed.
+          path: artifacts/package-e2e/${{ env.OFDRW_CI_PACKAGE_VERSION }}/packages
+          if-no-files-found: error
+
+      - name: Upload optional SES interop package
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          name: ses-interop-package
+          compression-level: 0 # nupkg/snupkg payloads are already compressed.
+          path: artifacts/ses-interop-candidate
+          if-no-files-found: error
+
+      - name: Upload no-Office test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          name: no-office-tests
+          path: artifacts/no-office-tests
+
+  linux-test:
+    name: Linux full solution tests
+    needs: changes
+    if: needs.changes.outputs.run_full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+      - name: Fetch test fixtures from LFS
+        uses: ./.github/actions/lfs-fixtures
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - uses: ./.github/actions/nuget-cache
 
       - name: Install document conversion dependencies
         uses: ./.github/actions/linux-tools
         with:
           packages: libreoffice-writer poppler-utils
 
-      - name: Compile source-referenced e2e harnesses
-        run: |
-          for p in Graphics.R09.E2E Signatures.Appearance.Visual.E2E TypedObjects.E2E Signatures.Scope.E2E; do
-            dotnet build "e2e/Ofdrw.Net.$p/Ofdrw.Net.$p.csproj" -c Release --disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false
-          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deterministic CJK font
+        uses: ./.github/actions/ci-font
+
+      - name: Build full solution on Linux
+        run: dotnet build Ofdrw.Net.sln -c Release -m /nodeReuse:false --nologo
 
       - name: Retain bounded allocation-counter diagnostics
         run: python3 scripts/run-audit025-diagnostic.py
 
       - name: Test
-        run: dotnet test Ofdrw.Net.sln -c Release --no-build --verbosity minimal --logger trx --results-directory artifacts/test-results --disable-build-servers ${{ env.OFDRW_SOLUTION_TEST_NODES }} /nodeReuse:false /p:UseSharedCompilation=false
+        run: |
+          if [[ "${{ inputs.parallel_tests }}" == "true" ]]; then
+            dotnet test Ofdrw.Net.sln -c Release --no-build --no-restore --verbosity minimal --logger trx --results-directory artifacts/test-results --disable-build-servers ${{ env.OFDRW_SOLUTION_TEST_NODES }} /nodeReuse:false /p:UseSharedCompilation=false
+          else
+            python3 scripts/run-solution-tests.py --no-build --no-restore --results-directory artifacts/test-results --parallel
+          fi
 
       - name: Generate and render fixed-font OFD, PDF, and PNG
         run: |
-          dotnet run --project e2e/Ofdrw.Net.Text.HarfBuzz.E2E/Ofdrw.Net.Text.HarfBuzz.E2E.csproj -c Release --no-build --no-restore -- artifacts/r21-fixed-font
+          dotnet e2e/Ofdrw.Net.Text.HarfBuzz.E2E/bin/Release/net10.0/Ofdrw.Net.Text.HarfBuzz.E2E.dll artifacts/r21-fixed-font
           pdftoppm -f 1 -l 1 -png -singlefile -r 144 artifacts/r21-fixed-font/r21-ascii.pdf artifacts/r21-fixed-font/pdf-page-1
           pdftoppm -f 1 -l 1 -png -singlefile -r 144 artifacts/r21-fixed-font/r21-han.pdf artifacts/r21-fixed-font/han-pdf-page-1
           test -s artifacts/r21-fixed-font/r21-ascii.ofd
@@ -227,31 +294,6 @@ jobs:
           test -f "$OFDRW_TEST_TRUSTED_CJK_FONT"
           dotnet test tests/Ofdrw.Net.Converter.Docx.Tests/Ofdrw.Net.Converter.Docx.Tests.csproj -c Release --no-build --no-restore --filter "FullyQualifiedName~ViewerLocalCjk" --logger trx --results-directory artifacts/viewer-local-cjk-tests --disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false
 
-      - name: Pack candidate from the tested Release build
-        run: ./scripts/run-converter-package-e2e.sh ${{ env.OFDRW_CI_PACKAGE_VERSION }} --pack-only --no-build
-
-      # Optional package: kept out of the thirteen-package default candidate feed.
-      - name: Pack optional SES interop package from the tested Release build
-        run: dotnet pack src/Ofdrw.Net.Signatures.SesInterop/Ofdrw.Net.Signatures.SesInterop.csproj -c Release --no-build --no-restore -o artifacts/ses-interop-candidate -p:Version=${{ env.OFDRW_CI_PACKAGE_VERSION }} -p:PackageVersion=${{ env.OFDRW_CI_PACKAGE_VERSION }} --disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false --nologo
-
-      - name: Upload exact candidate packages
-        uses: actions/upload-artifact@v4
-        with:
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
-          name: candidate-packages
-          compression-level: 0 # nupkg/snupkg payloads are already compressed.
-          path: artifacts/package-e2e/${{ env.OFDRW_CI_PACKAGE_VERSION }}/packages
-          if-no-files-found: error
-
-      - name: Upload optional SES interop package
-        uses: actions/upload-artifact@v4
-        with:
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
-          name: ses-interop-package
-          compression-level: 0 # nupkg/snupkg payloads are already compressed.
-          path: artifacts/ses-interop-candidate
-          if-no-files-found: error
-
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -260,12 +302,76 @@ jobs:
           name: test-results
           path: |
             artifacts/test-results
-            artifacts/no-office-tests
             artifacts/trusted-font-tests
             artifacts/viewer-local-cjk-tests
             artifacts/r21-fixed-font
             artifacts/audit025-diagnostics
             artifacts/skia-font-diagnostics
+
+  source-e2e:
+    name: Source document tools and graphics E2E
+    needs: changes
+    if: needs.changes.outputs.run_full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+      - name: Fetch test fixtures from LFS
+        uses: ./.github/actions/lfs-fixtures
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - uses: ./.github/actions/nuget-cache
+
+      - name: Install visual validation tools
+        uses: ./.github/actions/linux-tools
+        with:
+          packages: poppler-utils imagemagick librsvg2-bin zstd
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deterministic CJK font
+        uses: ./.github/actions/ci-font
+
+      - name: Compile source-referenced e2e harnesses
+        run: |
+          for p in Graphics.R09.E2E Signatures.Appearance.Visual.E2E TypedObjects.E2E Signatures.Scope.E2E; do
+            dotnet build "e2e/Ofdrw.Net.$p/Ofdrw.Net.$p.csproj" -c Release -m /nodeReuse:false --nologo
+          done
+
+      - name: Run document tool API and CLI matrix
+        run: |
+          mkdir -p artifacts/document-tools-fonts
+          cp "$HOME/.fonts/Ofdrw-CI-NotoSansCJKsc-Regular.ttf" "$HOME/.fonts/Ofdrw-CI-Noto-OFL.txt" artifacts/document-tools-fonts/
+          ./scripts/run-document-tools-e2e.sh artifacts/document-tools-e2e
+
+      - name: Run native graphics matrix
+        run: |
+          mkdir -p artifacts/graphics-fonts
+          cp "$HOME/.fonts/Ofdrw-CI-NotoSansCJKsc-Regular.ttf" "$HOME/.fonts/Ofdrw-CI-Noto-OFL.txt" artifacts/graphics-fonts/
+          ./scripts/run-graphics-e2e.sh artifacts/graphics/current
+
+      - name: Upload native graphics pages
+        if: always()
+        uses: ./.github/actions/upload-evidence
+        with:
+          name: native-graphics-pages
+          path: artifacts/graphics/current
+
+      - name: Upload document tool matrix
+        if: always()
+        uses: ./.github/actions/upload-evidence
+        with:
+          name: document-tools-pages
+          path: artifacts/document-tools-e2e
 
   builtin-docx:
     name: BuiltIn DOCX (${{ matrix.os }})
@@ -295,7 +401,7 @@ jobs:
       - uses: ./.github/actions/nuget-cache
 
       - name: Build full solution on Windows and macOS
-        run: dotnet build Ofdrw.Net.sln -c Release --disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false
+        run: dotnet build Ofdrw.Net.sln -c Release -m /nodeReuse:false --nologo
 
       - uses: actions/setup-python@v5
         with:
@@ -366,7 +472,13 @@ jobs:
 
       # Windows/macOS native-path results and skip reasons are retained in this TRX.
       - name: Run full solution tests on Windows and macOS
-        run: dotnet test Ofdrw.Net.sln -c Release --no-build --no-restore --logger trx --results-directory artifacts/full-platform-tests --disable-build-servers ${{ env.OFDRW_SOLUTION_TEST_NODES }} /nodeReuse:false /p:UseSharedCompilation=false
+        shell: bash
+        run: |
+          if [[ "${{ inputs.parallel_tests }}" == "true" ]]; then
+            dotnet test Ofdrw.Net.sln -c Release --no-build --no-restore --logger trx --results-directory artifacts/full-platform-tests --disable-build-servers ${{ env.OFDRW_SOLUTION_TEST_NODES }} /nodeReuse:false /p:UseSharedCompilation=false
+          else
+            python scripts/run-solution-tests.py --no-build --no-restore --results-directory artifacts/full-platform-tests --parallel
+          fi
 
       - name: Run mandatory original-font tests on Windows and macOS
         run: python scripts/run-trusted-font-tests.py --no-build --results-directory artifacts/full-platform-trusted-font-tests
@@ -426,7 +538,7 @@ jobs:
       # Restore license metadata and third-party dependencies, without rebuilding
       # the source solution or repacking the candidate on the consumer runner.
       - name: Restore package validation metadata
-        run: dotnet restore Ofdrw.Net.sln --disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false
+        run: dotnet restore Ofdrw.Net.sln -m /nodeReuse:false --nologo
 
       - name: Consume the exact candidate packages on Linux
         run: ./scripts/run-converter-package-e2e.sh ${{ env.OFDRW_CI_PACKAGE_VERSION }} --consume-only --packages-dir artifacts/candidate-packages
@@ -446,30 +558,71 @@ jobs:
       - name: Verify original mixed-text glyphs and independent physical word bounds on Linux
         run: '"$OFDRW_TEXT_READER_PYTHON" scripts/validation/text-mixed/check-export-batch.py artifacts/package-e2e/${{ env.OFDRW_CI_PACKAGE_VERSION }}/output/text-prelayout --output artifacts/package-e2e/${{ env.OFDRW_CI_PACKAGE_VERSION }}/output/text-independent'
 
-      - name: Run document tool API and CLI matrix
-        run: |
-          mkdir -p artifacts/document-tools-fonts
-          cp "$HOME/.fonts/Ofdrw-CI-NotoSansCJKsc-Regular.ttf" "$HOME/.fonts/Ofdrw-CI-Noto-OFL.txt" artifacts/document-tools-fonts/
-          ./scripts/run-document-tools-e2e.sh artifacts/document-tools-e2e
-
-      - name: Run native graphics matrix
-        run: |
-          mkdir -p artifacts/graphics-fonts
-          cp "$HOME/.fonts/Ofdrw-CI-NotoSansCJKsc-Regular.ttf" "$HOME/.fonts/Ofdrw-CI-Noto-OFL.txt" artifacts/graphics-fonts/
-          ./scripts/run-graphics-e2e.sh artifacts/graphics/current
-
-      - name: Consume optional Skia event adapter from exact local packages
-        run: ./scripts/run-skia-package-e2e.sh ${{ env.OFDRW_CI_PACKAGE_VERSION }} artifacts/candidate-packages artifacts/skia/package-e2e
-
-      - name: Consume optional PDF vector converter from exact local packages
-        run: ./scripts/run-pdf-vector-package-e2e.sh ${{ env.OFDRW_CI_PACKAGE_VERSION }} artifacts/candidate-packages artifacts/pdf-vectors/package-e2e
-
       - name: Upload SES interop evidence
         if: always()
         uses: ./.github/actions/upload-evidence
         with:
           name: ses-interop-evidence
           path: artifacts/ses-interop
+
+      - name: Upload package manifests and rendered pages
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          name: package-e2e-pages
+          path: artifacts/package-e2e/${{ env.OFDRW_CI_PACKAGE_VERSION }}/output
+
+  optional-package-e2e:
+    name: Optional Skia and PDF vector package E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: build-test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+      - name: Fetch test fixtures from LFS
+        uses: ./.github/actions/lfs-fixtures
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - uses: ./.github/actions/nuget-cache
+
+      - name: Install visual validation tools
+        uses: ./.github/actions/linux-tools
+        with:
+          packages: poppler-utils imagemagick librsvg2-bin zstd
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deterministic CJK font
+        uses: ./.github/actions/ci-font
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-packages
+          path: artifacts/candidate-packages
+
+      - name: Restore package validation metadata
+        run: dotnet restore Ofdrw.Net.sln -m /nodeReuse:false --nologo
+
+      - name: Prepare graphics fonts for optional package consumers
+        run: |
+          mkdir -p artifacts/graphics-fonts
+          cp "$HOME/.fonts/Ofdrw-CI-NotoSansCJKsc-Regular.ttf" "$HOME/.fonts/Ofdrw-CI-Noto-OFL.txt" artifacts/graphics-fonts/
+
+      - name: Consume optional Skia event adapter from exact local packages
+        run: ./scripts/run-skia-package-e2e.sh ${{ env.OFDRW_CI_PACKAGE_VERSION }} artifacts/candidate-packages artifacts/skia/package-e2e
+
+      - name: Consume optional PDF vector converter from exact local packages
+        run: ./scripts/run-pdf-vector-package-e2e.sh ${{ env.OFDRW_CI_PACKAGE_VERSION }} artifacts/candidate-packages artifacts/pdf-vectors/package-e2e
 
       - name: Upload PDF vector same-source and fallback comparisons
         if: always()
@@ -484,28 +637,6 @@ jobs:
         with:
           name: skia-adapter-pages
           path: artifacts/skia/package-e2e
-
-      - name: Upload native graphics pages
-        if: always()
-        uses: ./.github/actions/upload-evidence
-        with:
-          name: native-graphics-pages
-          path: artifacts/graphics/current
-
-      - name: Upload document tool matrix
-        if: always()
-        uses: ./.github/actions/upload-evidence
-        with:
-          name: document-tools-pages
-          path: artifacts/document-tools-e2e
-
-      - name: Upload package manifests and rendered pages
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
-          name: package-e2e-pages
-          path: artifacts/package-e2e/${{ env.OFDRW_CI_PACKAGE_VERSION }}/output
 
   windows-package-e2e:
     name: Windows package and visual regression
@@ -639,7 +770,7 @@ jobs:
       - name: Generate native/default password fixtures and consume actual optional package
         run: |
           export DOTNET_CLI_HOME="$RUNNER_TEMP/password-crypto-dotnet-home" DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
-          dotnet build e2e/Ofdrw.Net.Crypto.Password.E2E/Ofdrw.Net.Crypto.Password.E2E.csproj -c Release --disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false
+          dotnet build e2e/Ofdrw.Net.Crypto.Password.E2E/Ofdrw.Net.Crypto.Password.E2E.csproj -c Release -m /nodeReuse:false --nologo
           dotnet e2e/Ofdrw.Net.Crypto.Password.E2E/bin/Release/net10.0/Ofdrw.Net.Crypto.Password.E2E.dll "$PWD" "$PWD/artifacts/password-crypto/current" "$PWD/artifacts/password-crypto/fonts"
           ./scripts/run-password-crypto-e2e.sh
           ./scripts/run-standard-crypto-e2e.sh "$PWD/artifacts/standard-crypto/package-e2e"
@@ -658,7 +789,7 @@ jobs:
   ci-complete:
     name: CI complete
     if: always()
-    needs: [changes, build-test, builtin-docx, package-e2e, windows-package-e2e, macos-package-e2e, password-crypto]
+    needs: [changes, build-test, linux-test, source-e2e, builtin-docx, package-e2e, optional-package-e2e, windows-package-e2e, macos-package-e2e, password-crypto]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

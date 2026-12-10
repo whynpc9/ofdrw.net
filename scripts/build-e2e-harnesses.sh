@@ -21,7 +21,11 @@ trap 'rm -rf "$TASK_DIR"' EXIT
 export DOTNET_CLI_HOME="${DOTNET_CLI_HOME:-$TASK_DIR/dotnet-home}"
 export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
 SOURCE_CACHE="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
-FLAGS=(--disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false --nologo)
+if [[ "${OFDRW_MSBUILD_PARALLEL:-0}" == "1" ]]; then
+  FLAGS=(-m /nodeReuse:false --nologo)
+else
+  FLAGS=(--disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false --nologo)
+fi
 VERSION_PROPERTIES=(-p:OfdrwPackageVersion="$VERSION" -p:OfdrwAppearancePackageVersion="$VERSION")
 
 python3 - "$TASK_DIR/NuGet.Config" "$PACKAGES_DIR" "$SOURCE_CACHE" <<'PY'

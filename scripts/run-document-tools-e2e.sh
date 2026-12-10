@@ -5,8 +5,12 @@ OUTPUT_DIR="${1:-$ROOT_DIR/docs/evidence/document-tools/files}"
 mkdir -p "$OUTPUT_DIR"
 export DOTNET_CLI_HOME="${DOTNET_CLI_HOME:-$(mktemp -d "${TMPDIR:-/tmp}/ofd-tools-dotnet.XXXXXX")}"
 export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
-export DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1
-FLAGS=(--disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false)
+if [[ "${OFDRW_MSBUILD_PARALLEL:-0}" == "1" ]]; then
+  FLAGS=(-m /nodeReuse:false)
+else
+  export DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1
+  FLAGS=(--disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false)
+fi
 dotnet build "$ROOT_DIR/e2e/Ofdrw.Net.DocumentTools.E2E" -c Release "${FLAGS[@]}"
 dotnet build "$ROOT_DIR/src/Ofdrw.Net.Cli" -c Release "${FLAGS[@]}"
 FONT_DIR="${OFDRW_DOCUMENT_TOOLS_FONTS:-$ROOT_DIR/artifacts/document-tools-fonts}"
@@ -44,9 +48,17 @@ dotnet "$CLI" mix "$OUTPUT_DIR/cli-mix-custom-tags.ofd" "$OUTPUT_DIR/custom-tags
 dotnet "$CLI" clean-signatures "$OUTPUT_DIR/signed.ofd" "$OUTPUT_DIR/cli-clean.ofd"
 dotnet "$CLI" verify-signatures "$OUTPUT_DIR/cli-clean.ofd" > "$OUTPUT_DIR/cli-clean-verification.txt"
 dotnet "$CLI" merge "$OUTPUT_DIR/cli-merged.ofd" "$OUTPUT_DIR/cli-watermark.ofd" "$OUTPUT_DIR/overlay.ofd"
-for name in cli-watermark cli-split cli-mix cli-mix-custom-tags cli-clean cli-merged; do
-  dotnet "$CLI" ofd-to-pdf "$OUTPUT_DIR/$name.ofd" "$OUTPUT_DIR/$name.pdf"
-  dotnet "$CLI" ofd-to-svg "$OUTPUT_DIR/$name.ofd" "$OUTPUT_DIR/$name-1.svg" --pages 1
-  dotnet "$CLI" extract-text "$OUTPUT_DIR/$name.ofd" "$OUTPUT_DIR/$name.txt" --include-templates
- done
+python3 - "$CLI" "$OUTPUT_DIR" <<'PY_CLI_EXPORTS'
+from concurrent.futures import ThreadPoolExecutor
+import os, subprocess, sys
+cli, out_dir = sys.argv[1], sys.argv[2]
+names = ('cli-watermark', 'cli-split', 'cli-mix', 'cli-mix-custom-tags', 'cli-clean', 'cli-merged')
+def export_one(name):
+    ofd = f'{out_dir}/{name}.ofd'
+    subprocess.run(['dotnet', cli, 'ofd-to-pdf', ofd, f'{out_dir}/{name}.pdf'], check=True)
+    subprocess.run(['dotnet', cli, 'ofd-to-svg', ofd, f'{out_dir}/{name}-1.svg', '--pages', '1'], check=True)
+    subprocess.run(['dotnet', cli, 'extract-text', ofd, f'{out_dir}/{name}.txt', '--include-templates'], check=True)
+with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2)) as pool:
+    list(pool.map(export_one, names))
+PY_CLI_EXPORTS
 python3 "$ROOT_DIR/scripts/verify-document-tools-evidence.py" "$OUTPUT_DIR" --render

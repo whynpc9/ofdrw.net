@@ -56,10 +56,15 @@ fi
 TASK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ofd-ses-consumer.XXXXXX")"
 trap 'rm -rf "$TASK_DIR"' EXIT
 export DOTNET_CLI_HOME="${DOTNET_CLI_HOME:-$TASK_DIR/dotnet-home}"
-export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1
+export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
 SOURCE_CACHE="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
 export NUGET_PACKAGES="$SOURCE_CACHE"
-FLAGS=(--disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false --nologo)
+if [[ "${OFDRW_MSBUILD_PARALLEL:-0}" == "1" ]]; then
+  FLAGS=(-m /nodeReuse:false --nologo)
+else
+  export DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1
+  FLAGS=(--disable-build-servers -m:1 /nodeReuse:false /p:UseSharedCompilation=false --nologo)
+fi
 mkdir -p "$OUTPUT_DIR/packages/sdk" "$OUTPUT_DIR/packages/optional" "$TASK_DIR/consumer"
 if [[ "$CANDIDATE_MODE" == true ]]; then
   # Verify the downloaded candidate against its build-time manifest before use.

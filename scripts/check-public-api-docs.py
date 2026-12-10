@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / 'docs' / 'engineering' / 'baselines' / 'public-api-cs1591.json'
-DIAGNOSTIC = re.compile(r'^(.*?\.cs)\(\d+,\d+\): warning CS1591: Missing XML comment for publicly visible (?:type or member) [\'\"](.+?)[\'\"]')
+DIAGNOSTIC = re.compile(r'^\s*(?:\d+>)?(.*?\.cs)\(\d+,\d+\): warning CS1591: Missing XML comment for publicly visible (?:type or member) [\'\"](.+?)[\'\"]')
 
 
 def parse(output):
@@ -38,14 +38,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--update-baseline', action='store_true', help='explicitly approve current historical debt')
     parser.add_argument('--package-version', help='keep the release build stamped with the tag version')
+    parser.add_argument('--parallel', action='store_true',
+                        help='allow multi-node MSBuild and shared compilation (CI runners; off by default for sandboxes)')
     args = parser.parse_args()
     env = os.environ.copy()
     env.setdefault('DOTNET_CLI_HOME', str(ROOT / 'artifacts' / 'dotnet-home'))
     env['DOTNET_SKIP_FIRST_TIME_EXPERIENCE'] = '1'
     env['DOTNET_CLI_TELEMETRY_OPTOUT'] = '1'
+    use_parallel = args.parallel or env.get('OFDRW_MSBUILD_PARALLEL') == '1'
+    node_flags = ['-m', '/nodeReuse:false'] if use_parallel else [
+        '--disable-build-servers', '-m:1', '/nodeReuse:false', '/p:UseSharedCompilation=false'
+    ]
     command = ['dotnet', 'build', str(ROOT / 'Ofdrw.Net.sln'), '-c', 'Release', '--no-restore',
-               '-t:Rebuild', '-p:EnforcePublicApiDocs=true', '--disable-build-servers',
-               '-m:1', '/nodeReuse:false', '/p:UseSharedCompilation=false', '--nologo']
+               '-t:Rebuild', '-p:EnforcePublicApiDocs=true', *node_flags, '--nologo']
     if args.package_version:
         command.extend([f'-p:Version={args.package_version}', f'-p:PackageVersion={args.package_version}'])
     completed = subprocess.run(command, cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,

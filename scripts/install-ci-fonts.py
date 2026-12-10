@@ -15,9 +15,6 @@ import sys
 import tempfile
 from urllib.request import urlopen
 
-from fontTools.ttLib import TTFont
-from fontTools.varLib.instancer import instantiateVariableFont
-
 
 REVISION = "f8d157532fbfaeda587e826d4cd5b21a49186f7c"
 BASE_URL = f"https://raw.githubusercontent.com/notofonts/noto-cjk/{REVISION}/Sans"
@@ -65,6 +62,8 @@ def main():
     if args.cache_dir and not args.source and valid_cache(args.cache_dir):
         install_cached(args.cache_dir, directory, not args.directory)
         return
+    from fontTools.ttLib import TTFont
+    from fontTools.varLib.instancer import instantiateVariableFont
     with tempfile.TemporaryDirectory(prefix="ofdrw-ci-font-") as temporary:
         source = args.source or Path(temporary) / "source.ttf"
         if not args.source:

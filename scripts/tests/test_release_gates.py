@@ -20,9 +20,10 @@ class ReleaseGatesTests(unittest.TestCase):
     def test_public_api_warning_uses_symbol_not_line_number(self):
         gate = load('public_docs', 'check-public-api-docs.py')
         file = gate.ROOT / 'src/Ofdrw.Net.Core/Models/NewMember.cs'
-        lines = '\n'.join(
-            f"{file}({line},1): warning CS1591: Missing XML comment for publicly visible type or member 'NewMember.Value'"
-            for line in (5, 99))
+        lines = '\n'.join([
+            f"{file}(5,1): warning CS1591: Missing XML comment for publicly visible type or member 'NewMember.Value'",
+            f"     3>{file}(99,1): warning CS1591: Missing XML comment for publicly visible type or member 'NewMember.Value'",
+        ])
         self.assertEqual(['src/Ofdrw.Net.Core/Models/NewMember.cs|NewMember.Value'], gate.parse(lines))
         self.assertEqual([], gate.unparsed_diagnostics(lines))
         self.assertEqual(['warning CS1591: unexpected localized output'],

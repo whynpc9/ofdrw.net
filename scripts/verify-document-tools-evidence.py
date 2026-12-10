@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify public tool samples, render every PDF page, and record reproducible hashes."""
-import argparse, collections, hashlib, json, pathlib, subprocess, xml.etree.ElementTree as ET, zipfile
+from concurrent.futures import ThreadPoolExecutor
+import argparse, collections, hashlib, json, os, pathlib, subprocess, xml.etree.ElementTree as ET, zipfile
 parser = argparse.ArgumentParser()
 parser.add_argument('directory', type=pathlib.Path)
 parser.add_argument('--render', action='store_true')
@@ -24,6 +25,7 @@ source = contents('signed')
 source_pages = pages(source)
 assert 'Unclaimed annotation source' in (directory/'unclaimed-annotation-split.rejection.txt').read_text()
 checks = {}
+render_jobs = []
 for name, count in expected.items():
     data = contents(name)
     selected = pages(data)
@@ -125,18 +127,22 @@ for name, count in expected.items():
         assert pdf_text.count('NOTE 注释') == 1 and pdf_text.count('TEMPLATE 模板') == 1
     if args.render:
         (directory/'pages').mkdir(exist_ok=True)
-        subprocess.run(['pdftoppm','-scale-to','1200','-png',str(pdf),str(directory/'pages'/name)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        render_jobs.append(['pdftoppm','-scale-to','1200','-png',str(pdf),str(directory/'pages'/name)])
     checks[name] = {'pages':count,'signatures':len(declarations),'pdf_text_checked':True}
 for name in ('watermark','watermark-merged','cli-watermark','cli-merged'):
     svg = ET.parse(directory/(name+'-1.svg')).getroot()
     assert sum(''.join(node.itertext()).count('DRAFT 草稿') for node in svg.iter() if local(node)=='text') == 1
     assert any(local(node)=='image' and any(value.startswith('data:image/png;base64,') for value in node.attrib.values()) for node in svg.iter())
     if args.render:
-        subprocess.run(['rsvg-convert','--background-color','white','-w','849','-h','1200','-o',str(directory/'pages'/(name+'-svg.png')),str(directory/(name+'-1.svg'))],check=True)
+        render_jobs.append(['rsvg-convert','--background-color','white','-w','849','-h','1200','-o',str(directory/'pages'/(name+'-svg.png')),str(directory/(name+'-1.svg'))])
 for name in ('report-clean-signed','box-inexact-page','box-inexact-inherited','annotation-inexact-appearance','annotation-inexact-primitive','blank-watermark','box-whitespace','binary-xml-split','page-wrapper-metadata','split-template-liveness','annotation-metadata','annotation-clipped','annotation-clipped-mix','italic-marked','italic-control','italic-user-matrix','italic-fixed-anchor','watermark-resource-suffix','vendor-annotations-roundtrip','mix-custom-tags','cli-mix-custom-tags'):
     if args.render:
-        subprocess.run(['rsvg-convert','--background-color','white','-w','1200','-o',str(directory/'pages'/(name+'-svg.png')),str(directory/(name+'-1.svg'))],check=True)
+        render_jobs.append(['rsvg-convert','--background-color','white','-w','1200','-o',str(directory/'pages'/(name+'-svg.png')),str(directory/(name+'-1.svg'))])
 if args.render:
+    def _run_render(cmd):
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2)) as pool:
+        list(pool.map(_run_render, render_jobs))
     assert (directory/'pages/italic-marked-1.png').read_bytes() == (directory/'pages/italic-control-1.png').read_bytes(), 'generated italic factor must not create a second slant'
 files = {str(path.relative_to(directory)): {'bytes':path.stat().st_size,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()} for path in sorted(directory.rglob('*')) if path.is_file() and path.name != 'manifest.json'}
 manifest = {'checks':checks,'files':files,'render_tool':subprocess.check_output(['pdftoppm','-v'],stderr=subprocess.STDOUT,text=True).splitlines()[0]}
