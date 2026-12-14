@@ -251,6 +251,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 90
           name: release-validation-${{ github.run_attempt }}
           path: |
             artifacts/release-validation
@@ -275,6 +276,7 @@ jobs:
       - name: Upload lightweight release checksums and manifest
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 90
           name: release-checksums-${{ github.run_attempt }}
           path: artifacts/release-checksums
           if-no-files-found: error
@@ -283,6 +285,7 @@ jobs:
         id: release-packages
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 90
           name: release-packages-${{ github.run_attempt }}
           compression-level: 0 # nupkg/snupkg payloads are already compressed.
           path: |
@@ -444,6 +447,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 90
           name: release-trusted-font-tests-${{ github.run_attempt }}
           path: artifacts/release-trusted-font-tests
 

@@ -7,6 +7,10 @@ inputs:
   path:
     description: Evidence directory
     required: true
+  retention-days:
+    description: Days to keep the artifact; callers pass the shared status-based CI policy
+    required: false
+    default: '7'
 runs:
   using: composite
   steps:
@@ -25,4 +29,4 @@ runs:
         name: ${{ inputs.name }}
         path: artifacts/ci-archives/${{ inputs.name }}.tar.zst*
         compression-level: 0
-        retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+        retention-days: ${{ inputs.retention-days }}

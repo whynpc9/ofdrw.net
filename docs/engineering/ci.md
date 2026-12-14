@@ -142,7 +142,17 @@ None of this has run on GitHub-hosted runners yet; local validation covered `act
 
 ## Evidence retention
 
-Ordinary PR artifacts retain 14 days, main CI artifacts 30 days. The release workflow keeps its existing retention and candidate-bound Preview acceptance requirement. Before ordinary artifacts expire, promote any evidence required for long-term acceptance according to `docs/engineering/repository-storage.md`.
+A full CI run uploads about 1.3 GB of evidence, so ordinary CI artifacts are short-lived and every upload sets `retention-days` explicitly (never the repository default):
+
+| Artifact | Retention |
+| --- | --- |
+| Evidence/test results from a job that succeeded | 3 days on PRs, 7 days on pushes and manual runs |
+| Evidence/test results from a job that failed or was cancelled | 14 days |
+| `candidate-packages`, `ses-interop-package` (needed to re-run downstream jobs) | 7 days |
+| `ci-validated-<tree>` markers (tiny, read by the CI planner) | 30 days |
+| `publish-nuget.yml` release artifacts | 90 days |
+
+The release workflow keeps its candidate-bound Preview acceptance requirement. Evidence needed for long-term acceptance must be downloaded and promoted according to `docs/engineering/repository-storage.md` within the retention window; to keep a specific run longer, re-run it or download its artifacts. In December 2026 artifacts uploaded under the former 90-day repository default had reached about 1.1 TiB, mostly 1 GB `document-tools-pages` uploads from October branch runs.
 
 Large Linux evidence directories are uploaded as `.tar.zst` plus a JSON inventory. Every file, including all OFD/PDF/SVG documents and page images, is retained byte-for-byte. Long-window compression reuses repeated payloads across files. No visual assertions or pages are removed.
 

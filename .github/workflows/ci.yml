@@ -193,7 +193,7 @@ jobs:
       - name: Upload exact candidate packages
         uses: actions/upload-artifact@v4
         with:
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          retention-days: 7
           name: candidate-packages
           compression-level: 0 # nupkg/snupkg payloads are already compressed.
           path: artifacts/package-e2e/${{ env.OFDRW_CI_PACKAGE_VERSION }}/packages
@@ -202,7 +202,7 @@ jobs:
       - name: Upload optional SES interop package
         uses: actions/upload-artifact@v4
         with:
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          retention-days: 7
           name: ses-interop-package
           compression-level: 0 # nupkg/snupkg payloads are already compressed.
           path: artifacts/ses-interop-candidate
@@ -212,7 +212,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          retention-days: ${{ job.status != 'success' && 14 || github.event_name == 'pull_request' && 3 || 7 }}
           name: no-office-tests
           path: artifacts/no-office-tests
 
@@ -298,7 +298,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          retention-days: ${{ job.status != 'success' && 14 || github.event_name == 'pull_request' && 3 || 7 }}
           name: test-results
           path: |
             artifacts/test-results
@@ -363,6 +363,7 @@ jobs:
         if: always()
         uses: ./.github/actions/upload-evidence
         with:
+          retention-days: ${{ job.status != 'success' && 14 || github.event_name == 'pull_request' && 3 || 7 }}
           name: native-graphics-pages
           path: artifacts/graphics/current
 
@@ -370,6 +371,7 @@ jobs:
         if: always()
         uses: ./.github/actions/upload-evidence
         with:
+          retention-days: ${{ job.status != 'success' && 14 || github.event_name == 'pull_request' && 3 || 7 }}
           name: document-tools-pages
           path: artifacts/document-tools-e2e
 
@@ -487,7 +489,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          retention-days: ${{ job.status != 'success' && 14 || github.event_name == 'pull_request' && 3 || 7 }}
           name: full-platform-tests-${{ matrix.os }}
           path: |
             artifacts/full-platform-tests
@@ -562,6 +564,7 @@ jobs:
         if: always()
         uses: ./.github/actions/upload-evidence
         with:
+          retention-days: ${{ job.status != 'success' && 14 || github.event_name == 'pull_request' && 3 || 7 }}
           name: ses-interop-evidence
           path: artifacts/ses-interop
 
@@ -569,7 +572,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          retention-days: ${{ job.status != 'success' && 14 || github.event_name == 'pull_request' && 3 || 7 }}
           name: package-e2e-pages
           path: artifacts/package-e2e/${{ env.OFDRW_CI_PACKAGE_VERSION }}/output
 
@@ -628,6 +631,7 @@ jobs:
         if: always()
         uses: ./.github/actions/upload-evidence
         with:
+          retention-days: ${{ job.status != 'success' && 14 || github.event_name == 'pull_request' && 3 || 7 }}
           name: pdf-vector-pages
           path: artifacts/pdf-vectors/package-e2e
 
@@ -635,6 +639,7 @@ jobs:
         if: always()
         uses: ./.github/actions/upload-evidence
         with:
+          retention-days: ${{ job.status != 'success' && 14 || github.event_name == 'pull_request' && 3 || 7 }}
           name: skia-adapter-pages
           path: artifacts/skia/package-e2e
 
@@ -693,7 +698,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          retention-days: ${{ job.status != 'success' && 14 || github.event_name == 'pull_request' && 3 || 7 }}
           name: windows-package-e2e-pages
           path: artifacts/windows-package-e2e
 
@@ -738,7 +743,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          retention-days: ${{ job.status != 'success' && 14 || github.event_name == 'pull_request' && 3 || 7 }}
           name: macos-package-e2e-pages
           path: artifacts/macos-package-e2e
 
@@ -777,12 +782,13 @@ jobs:
       - uses: ./.github/actions/upload-evidence
         if: always()
         with:
+          retention-days: ${{ job.status != 'success' && 14 || github.event_name == 'pull_request' && 3 || 7 }}
           name: password-crypto-evidence
           path: artifacts/password-crypto
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+          retention-days: ${{ job.status != 'success' && 14 || github.event_name == 'pull_request' && 3 || 7 }}
           name: standard-crypto-package-evidence
           path: artifacts/standard-crypto/package-e2e/package-manifest.json
 
