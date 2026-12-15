@@ -52,7 +52,7 @@ public sealed class DocxToOfdConverter : IDocxToOfdConverter
     public DocxToOfdConverter(DocxConversionOptions options, PdfToOfdOptions pdfToOfdOptions)
         : this(
             new DocxToPdfConverter(options),
-            new PdfToOfdConverter(CreateVisualLayerOptions(pdfToOfdOptions)),
+            new PdfToOfdConverter(CreateVisualLayerOptions(pdfToOfdOptions, options.OfdNamespace)),
             options)
     {
     }
@@ -152,10 +152,11 @@ public sealed class DocxToOfdConverter : IDocxToOfdConverter
                 throw new InvalidDataException("DOCX selection exceeds the configured page count limit.");
             OfdDocumentPackage visual;
             var allDiagnostics = renderResult?.Diagnostics.ToList() ?? new List<DocxConversionDiagnostic>();
+            var targetNamespace = string.IsNullOrWhiteSpace(_semanticOptions.OfdNamespace) ? OfdConstants.Namespace : _semanticOptions.OfdNamespace;
             allDiagnostics.AddRange(mapping.Diagnostics);
             if (_pdfToOfd is PdfToOfdConverter builtIn)
             {
-                var converted = await builtIn.ConvertFileToPackageAsync(pdfPath, sourcePages, cancellationToken).ConfigureAwait(false);
+                var converted = await builtIn.ConvertFileToPackageAsync(pdfPath, sourcePages, cancellationToken, targetNamespace).ConfigureAwait(false);
                 visual = converted.Package;
                 foreach (var diagnostic in converted.Result.Diagnostics)
                     allDiagnostics.Add(new DocxConversionDiagnostic("DOCX_VISUAL_RASTERIZER", diagnostic, DocxConversionDiagnosticSeverity.Information));
@@ -171,7 +172,6 @@ public sealed class DocxToOfdConverter : IDocxToOfdConverter
             }
             if (visual.Pages.Count != sourcePages.Count)
                 throw new InvalidDataException("The visual converter did not preserve the requested page selection.");
-            var targetNamespace = string.IsNullOrWhiteSpace(_semanticOptions.OfdNamespace) ? OfdConstants.Namespace : _semanticOptions.OfdNamespace;
             if (visual.SourceIdentity is not null && visual.Options.Namespace != targetNamespace)
                 visual = StagedRasterNamespaceAdapter.Rebuild(visual, cancellationToken, targetNamespace);
             ApplyDocxPackageProfile(visual);
@@ -191,7 +191,7 @@ public sealed class DocxToOfdConverter : IDocxToOfdConverter
 
     private static DocxConversionOptions CreateDualLayerOptions() => new() { OfdMode = DocxToOfdMode.DualLayer };
 
-    private static PdfToOfdOptions CreateVisualLayerOptions(PdfToOfdOptions options)
+    private static PdfToOfdOptions CreateVisualLayerOptions(PdfToOfdOptions options, string? targetNamespace = null)
     {
         if (options is null) throw new ArgumentNullException(nameof(options));
         return new PdfToOfdOptions
@@ -203,7 +203,7 @@ public sealed class DocxToOfdConverter : IDocxToOfdConverter
             MaxInputBytes = options.MaxInputBytes, MaxPageCount = options.MaxPageCount,
             MaxRasterizedPixelsPerPage = options.MaxRasterizedPixelsPerPage, MaxTotalImageBytes = options.MaxTotalImageBytes,
             ExternalRasterizationTimeout = options.ExternalRasterizationTimeout, TextLayerMode = PdfTextLayerMode.None,
-            Namespace = options.Namespace
+            Namespace = string.IsNullOrWhiteSpace(targetNamespace) ? options.Namespace : targetNamespace!
         };
     }
 
@@ -219,76 +219,11 @@ public sealed class DocxToOfdConverter : IDocxToOfdConverter
     {
         var targetNamespace = string.IsNullOrWhiteSpace(_semanticOptions.OfdNamespace)
             ? OfdConstants.Namespace : _semanticOptions.OfdNamespace;
-        var sourceNamespace = XNamespace.Get(visual.Options.Namespace);
-        if (sourceNamespace.NamespaceName != targetNamespace)
-        {
-            // A staged OFD read back through OfdReader keeps its resource manifests
-            // and unknown elements as raw XML. The writer updates manifests in
-            // place, so drop them and remap the raw fragments; payloads are
-            // re-emitted from the model under the same content-hash names.
-            foreach (var entry in visual.PreservedEntries.Where(pair => IsResourceManifest(pair.Value)).Select(pair => pair.Key).ToList())
-                visual.PreservedEntries.Remove(entry);
-            RemapNamespace(visual.PreservedDocBodyElements, sourceNamespace, targetNamespace);
-            RemapNamespace(visual.PreservedCommonDataElements, sourceNamespace, targetNamespace);
-            RemapNamespace(visual.PreservedDocumentElements, sourceNamespace, targetNamespace);
-            foreach (var page in visual.Pages)
-            {
-                RemapNamespace(page.PreservedPageElements, sourceNamespace, targetNamespace);
-                foreach (var element in page.Elements.Concat(page.Templates.SelectMany(template => template.Elements)))
-                {
-                    switch (element)
-                    {
-                        case OfdImageElement image:
-                            image.SourceXml = RemapNamespace(image.SourceXml, sourceNamespace, targetNamespace);
-                            image.ClipsXml = RemapNamespace(image.ClipsXml, sourceNamespace, targetNamespace);
-                            break;
-                        case OfdTextElement text:
-                            text.SourceXml = RemapNamespace(text.SourceXml, sourceNamespace, targetNamespace);
-                            break;
-                        case OfdPathElement path:
-                            path.SourceXml = RemapNamespace(path.SourceXml, sourceNamespace, targetNamespace);
-                            break;
-                        case OfdRawElement raw:
-                            raw.Xml = RemapNamespace(raw.Xml, sourceNamespace, targetNamespace) ?? string.Empty;
-                            break;
-                    }
-                }
-            }
-            visual.Options.Namespace = targetNamespace;
-        }
+        if (!string.Equals(visual.Options.Namespace, targetNamespace, StringComparison.Ordinal))
+            throw new InvalidOperationException("Staged visual package namespace mismatch.");
         visual.Options.DocType = OfdConstants.DefaultDocType;
         visual.Options.Metadata.Title = "DOCX document";
         visual.Options.Metadata.Creator = "Ofdrw.Net DocxToOfdConverter";
-    }
-
-    private static bool IsResourceManifest(byte[] entry)
-    {
-        if (entry.Length == 0 || entry.Length > 16 * 1024 * 1024) return false;
-        try
-        {
-            using var stream = new MemoryStream(entry, writable: false);
-            using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
-            return reader.MoveToContent() == XmlNodeType.Element && reader.LocalName == "Res";
-        }
-        catch (XmlException) { return false; }
-    }
-
-    private static void RemapNamespace(IList<string> fragments, XNamespace source, string target)
-    {
-        for (var index = 0; index < fragments.Count; index++)
-            fragments[index] = RemapNamespace(fragments[index], source, target) ?? fragments[index];
-    }
-
-    private static string? RemapNamespace(string? fragment, XNamespace source, string target)
-    {
-        if (string.IsNullOrWhiteSpace(fragment)) return fragment;
-        var root = XElement.Parse(fragment!, LoadOptions.PreserveWhitespace);
-        foreach (var node in root.DescendantsAndSelf())
-        {
-            if (node.Name.Namespace == source) node.Name = XName.Get(node.Name.LocalName, target);
-            node.Attributes().Where(attribute => attribute.IsNamespaceDeclaration && attribute.Value == source.NamespaceName).Remove();
-        }
-        return root.ToString(SaveOptions.DisableFormatting);
     }
 
     private static void AddSourceTextLayer(OfdDocumentPackage package, DocxPageTextMap textMap, IReadOnlyList<int> sourcePages)

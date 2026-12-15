@@ -49,9 +49,9 @@ internal static class StagedRasterNamespaceAdapter
                 var format = formatText?.Trim().ToUpperInvariant();
                 if (format is not ("PNG" or "JPG" or "JPEG" or "BMP" or "TIFF")) throw Unsupported();
                 var file = (image.Element(ns + "MediaFile") ?? throw Unsupported()).Value; var basis = (string?)res.Attribute("BaseLoc");
-                var relative = !string.IsNullOrEmpty(basis) && !file.StartsWith("/", StringComparison.Ordinal);
+                var relative = !string.IsNullOrWhiteSpace(basis) && !file.StartsWith("/", StringComparison.Ordinal);
                 if (relative) material.ChargeCopy(2L * (2L * basis!.Length + file.Length + 1), token);
-                var reference = relative ? basis!.TrimEnd('/') + "/" + file : file;
+                var reference = OfdPackagePath.ComposeResourceReference(basis, file);
                 var payloadPath = material.ResolvePath(path, reference, token);
                 if (!source.PreservedEntries.TryGetValue(payloadPath, out var bytes)) throw Unsupported();
                 var id = (string?)image.Attribute("ID");

@@ -6,6 +6,7 @@ using Ofdrw.Net.Converter.Svg.Converters;
 using Ofdrw.Net.Core.Models;
 using Ofdrw.Net.Layout.Editing;
 using Ofdrw.Net.Packaging;
+using Ofdrw.Net.Reader.Extraction;
 using Ofdrw.Net.Reader.Readers;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -131,5 +132,40 @@ public sealed class ImageFallbackTests
         ofd.Position = 0; using var svg = new MemoryStream(); await new OfdToSvgConverter().ConvertAsync(ofd, svg);
         svg.Position = 0; var svgXml = XDocument.Load(svg); var images = svgXml.Descendants().Where(node => node.Name.LocalName == "image");
         Assert.All(images, image => Assert.Equal(expectSvgHint ? interpolate ? "smooth" : "crisp-edges" : null, image.Attribute("image-rendering")?.Value));
+    }
+
+    [Fact]
+    public async Task MultiPageRasterFallbackEnforcesCumulativeImageBudgetAndPreservesBackslashText()
+    {
+        using var fixture = new PdfFixture(Font);
+        var page1 = "/GS1 gs " + fixture.Text(@"A\B", 30, 120);
+        var page2 = "/GS1 gs " + fixture.Text(@"C\D", 30, 120);
+        var rasterBytes = fixture.Create(new[] { page1, page2 });
+
+        using var input = new MemoryStream(rasterBytes);
+        using var output = new MemoryStream();
+        var options = Options();
+        var result = await new PdfVectorToOfdConverter(options).ConvertWithResultAsync(input, output);
+        Assert.Equal(2, result.Pages.Count);
+        Assert.All(result.Pages, p => Assert.Contains("PDFV_RASTER_PAGE", p.Diagnostic));
+
+        output.Position = 0;
+        var package = await new OfdReader().ReadAsync(output);
+        Assert.Equal(2, package.Pages.Count);
+        var extracted = new OfdTextExtractor().ExtractPageDetails(package);
+        Assert.Equal(2, extracted.Count);
+        Assert.Contains(@"A\B", extracted[0].Text);
+        Assert.Contains(@"C\D", extracted[1].Text);
+        Assert.DoesNotContain("005C005C", string.Concat(package.Pages[0].Elements.OfType<OfdTextElement>().Select(t => t.Text)));
+        var firstPageBytes = package.Pages[0].Elements.OfType<OfdImageElement>().Sum(img => (long)img.Data!.Length);
+        Assert.True(firstPageBytes > 0);
+
+        // Second fallback page must still trip the cumulative MaxTotalImageBytes budget.
+        var limited = Options();
+        limited.Compatibility.MaxTotalImageBytes = firstPageBytes;
+        using var limitedInput = new MemoryStream(rasterBytes);
+        using var limitedOutput = new MemoryStream();
+        await Assert.ThrowsAsync<InvalidDataException>(() => new PdfVectorToOfdConverter(limited).ConvertAsync(limitedInput, limitedOutput));
+        Assert.Equal(0, limitedOutput.Length);
     }
 }

@@ -38,6 +38,7 @@ public sealed class PdfVectorToOfdConverter : IPdfToOfdConverter
         // Owner-only directory: the staged file is a plaintext copy of the caller's PDF.
         var directory = PrivateTemporaryDirectory.Create("ofdrw-vector-");
         var path = Path.Combine(directory, "input.pdf");
+        StagedPdfImportSession? rasterFallbackSession = null;
         try
         {
             using (var staged = File.Create(path))
@@ -124,26 +125,27 @@ public sealed class PdfVectorToOfdConverter : IPdfToOfdConverter
                     else
                     {
                         // A rejected page contributes no staged vector content or fonts.
-                        var fallbackOptions = VectorLimits.CopyCompatibility(limits.Compatibility);
-                        fallbackOptions.RequireRasterization = true;
-                        // The final package imports metadata once, after all selected pages are known.
-                        fallbackOptions.CopyBookmarks = false;
-                        fallbackOptions.CopyAttachments = false;
-                        fallbackOptions.RasterizeCropBox = limits.Compatibility.CopyBookmarks || limits.Compatibility.CopyAttachments;
-                        fallbackOptions.MaxTotalImageBytes = limits.Compatibility.MaxTotalImageBytes - imageBytes;
-                        if (fallbackOptions.MaxTotalImageBytes <= 0) throw new InvalidDataException("PDF accumulated image byte limit exceeded.");
-                        using var input = File.OpenRead(path); using var output = new MemoryStream();
-                        var fallback = await new PdfToOfdConverter(fallbackOptions).ConvertWithResultAsync(input, output, new[] { index }, cancellationToken).ConfigureAwait(false);
-                        drawAttachmentPin = !fallback.RasterizedAnnotationAppearances.Single();
-                        output.Position = 0;
-                        var rasterPackage = await new OfdReader().ReadAsync(output, cancellationToken).ConfigureAwait(false);
-                        page = OfdModelCloner.ClonePage(rasterPackage.Pages.Single(), keepSourcePath: false, clonePayloads: false);
-                        foreach (var element in page.Elements) element.ObjectId = null;
-                        imageBytes += page.Elements.OfType<OfdImageElement>().Sum(image => (long)image.Data!.Length);
+                        var remaining = limits.Compatibility.MaxTotalImageBytes - imageBytes;
+                        if (remaining <= 0) throw new InvalidDataException("PDF accumulated image byte limit exceeded.");
+                        if (rasterFallbackSession is null)
+                        {
+                            var fallbackOptions = VectorLimits.CopyCompatibility(limits.Compatibility);
+                            fallbackOptions.RequireRasterization = true;
+                            // The final package imports metadata once, after all selected pages are known.
+                            fallbackOptions.CopyBookmarks = false;
+                            fallbackOptions.CopyAttachments = false;
+                            fallbackOptions.RasterizeCropBox = limits.Compatibility.CopyBookmarks || limits.Compatibility.CopyAttachments;
+                            rasterFallbackSession = new StagedPdfImportSession(path, fallbackOptions);
+                        }
+
+                        var imported = await rasterFallbackSession.ImportPageAsync(index, remaining, cancellationToken).ConfigureAwait(false);
+                        drawAttachmentPin = !imported.HasAnnotationAppearances;
+                        page = imported.Page;
+                        imageBytes += imported.ImageBytes;
                         if (imageBytes > limits.Compatibility.MaxTotalImageBytes) throw new InvalidDataException("PDF accumulated image byte limit exceeded.");
                         // Default dual-layer text has no embedded font. Re-register by name at final write.
                         foreach (var text in page.Elements.OfType<OfdTextElement>()) { text.SourceXml = null; text.FontResourceId = null; }
-                        native = false; diagnostic = "PDFV_RASTER_PAGE: " + exception.Message + "; " + string.Join("; ", fallback.Diagnostics);
+                        native = false; diagnostic = "PDFV_RASTER_PAGE: " + exception.Message + "; " + string.Join("; ", imported.Diagnostics);
                     }
                 }
                 drawAttachmentPins.Add(drawAttachmentPin);
@@ -177,6 +179,7 @@ public sealed class PdfVectorToOfdConverter : IPdfToOfdConverter
         }
         finally
         {
+            rasterFallbackSession?.Dispose();
             try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             PrivateTemporaryDirectory.TryDelete(directory);
         }
