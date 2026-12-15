@@ -567,4 +567,46 @@ public class MedicalAssessmentServiceTests
         Assert.Equal(PreflightOutcome.Unknown, observation.Outcome);
         Assert.Equal("UnresolvableLocation", observation.ReasonCode);
     }
+
+    [Fact]
+    public async Task SnapshotAssessmentPreservesEntryBytesAndEnforcesRawCentralDirectoryChecks()
+    {
+        var package = await LayoutOfd(true);
+        var beforeHashes = Unzip(package).ToDictionary(
+            item => item.Key,
+            item => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(item.Value)),
+            StringComparer.OrdinalIgnoreCase);
+
+        using var input = new MemoryStream(package, writable: false);
+        var report = await new MedicalAssessmentService().AssessAsync(input, new MedicalAssessmentOptions(), CancellationToken.None);
+        Assert.Equal(MedicalExecutionState.Complete, report.ExecutionState);
+        Assert.Equal(0, input.Position);
+
+        var afterHashes = Unzip(package).ToDictionary(
+            item => item.Key,
+            item => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(item.Value)),
+            StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(beforeHashes, afterHashes);
+
+        // Verify MedicalPackage Head/Bytes reads keep underlying package bytes invariant.
+        using (var medical = new Ofdrw.Net.Medical.Internal.MedicalPackage(package, new Ofdrw.Net.Packaging.Preflight.ArchivalPreflightOptions(), CancellationToken.None))
+        {
+            foreach (var pair in beforeHashes)
+            {
+                Assert.True(medical.Exists(pair.Key));
+                _ = medical.Head(pair.Key, 16);
+                if (pair.Key.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                {
+                    var read = medical.Bytes(pair.Key)!;
+                    Assert.Equal(pair.Value, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(read)));
+                }
+            }
+        }
+
+        // Unsafe entry name in raw central directory must still be rejected as UnsafeOrDuplicateEntry.
+        var unsafeZip = Mutate(package, e => e["../escape.txt"] = new byte[] { 1, 2, 3 });
+        var rejected = await Assess(unsafeZip);
+        Assert.Equal(MedicalExecutionState.Error, rejected.ExecutionState);
+        Assert.Equal("UnsafeOrDuplicateEntry", rejected.ExecutionReason);
+    }
 }

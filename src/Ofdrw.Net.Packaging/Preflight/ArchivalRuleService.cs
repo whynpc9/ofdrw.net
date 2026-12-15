@@ -102,34 +102,42 @@ public sealed class ArchivalRuleService
         if (!input.CanRead || !input.CanSeek || input.Position != 0)
             throw new ArgumentException("A seekable input at position zero is required.", nameof(input));
         var snapshot = options.Snapshot();
-        try
-        {
-            var local = await new ArchivalPreflightChecker().CheckAsync(input, snapshot, cancellationToken).ConfigureAwait(false);
-            var documentPolicy = local.GetRuleOutcome("APF-001");
-            if (local.RunState != PreflightRunState.Complete ||
-                (documentPolicy != PreflightOutcome.Pass && documentPolicy != PreflightOutcome.NotApplicable))
-                return Unknown(local, "DocumentScopeUnavailable");
-            OfdPackageArchive archive;
-            try { archive = await new OfdPackageLoader().LoadAsync(input, snapshot.LoadOptions, cancellationToken).ConfigureAwait(false); }
-            catch (InvalidDataException) { return Unknown(local, "InputRejected"); }
-            var root = Read(archive, "OFD.xml", snapshot)?.Root;
-            if (root == null || !Supported(root.Name.NamespaceName)) return Unknown(local, "RootScopeUnavailable");
-            var bodies = root.Elements(root.Name.Namespace + "DocBody").ToArray();
-            if (bodies.Length != 1) return Unknown(local, "DocumentScopeUnavailable");
-            var roots = bodies[0].Elements(root.Name.Namespace + "DocRoot").ToArray();
-            if (roots.Length != 1) return Unknown(local, "DocumentScopeUnavailable");
-            var documentPath = roots[0].Value.Trim();
-            if (UnsafePath(documentPath)) return Unknown(local, "DocumentScopeUnavailable");
-            string entry;
-            try { entry = OfdPackagePath.Resolve("OFD.xml", documentPath); }
-            catch (InvalidDataException) { return Unknown(local, "DocumentScopeUnavailable"); }
-            var document = Read(archive, entry, snapshot)?.Root;
-            if (document == null || document.Name.LocalName != "Document" || !Supported(document.Name.NamespaceName))
-                return Unknown(local, "DocumentScopeUnavailable");
-            var results = ArchivalRuleCatalog.Rules.Select(rule => Evaluate(rule, document, entry)).ToArray();
-            return new ArchivalRuleReport(local, Array.AsReadOnly(results), entry);
-        }
-        finally { input.Position = 0; }
+        var packageSnapshot = await PreflightPackageSnapshot.TryCaptureAsync(
+            input, snapshot.LoadOptions.MaxInputBytes, computeSha256: false, cancellationToken).ConfigureAwait(false)
+            ?? PreflightPackageSnapshot.CreateOversizeMarker();
+        return await CheckSnapshotAsync(packageSnapshot, snapshot, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task<ArchivalRuleReport> CheckSnapshotAsync(PreflightPackageSnapshot packageSnapshot,
+        ArchivalPreflightOptions snapshot, CancellationToken cancellationToken = default)
+    {
+        var local = await new ArchivalPreflightChecker().CheckSnapshotAsync(packageSnapshot, snapshot, cancellationToken).ConfigureAwait(false);
+        var documentPolicy = local.GetRuleOutcome("APF-001");
+        if (local.RunState != PreflightRunState.Complete ||
+            (documentPolicy != PreflightOutcome.Pass && documentPolicy != PreflightOutcome.NotApplicable))
+            return Unknown(local, "DocumentScopeUnavailable");
+        var loaded = await packageSnapshot.LoadArchiveAsync(snapshot.LoadOptions, cancellationToken).ConfigureAwait(false);
+        if (!loaded.Succeeded) return Unknown(local, "InputRejected");
+        var archive = loaded.Archive!;
+        var xml = new BoundedPackageXml(archive, snapshot, cancellationToken, XmlNodeCharging.Nodes, LoadOptions.PreserveWhitespace);
+        XElement? root;
+        try { root = xml.Read("OFD.xml")?.Root; }
+        catch (PackageBudgetExceededException) { return Unknown(local, "RootScopeUnavailable"); }
+        if (root == null || !OfdPackageReference.SupportedNamespace(root.Name.Namespace))
+            return Unknown(local, "RootScopeUnavailable");
+        var bodies = root.Elements(root.Name.Namespace + "DocBody").ToArray();
+        if (bodies.Length != 1) return Unknown(local, "DocumentScopeUnavailable");
+        var roots = bodies[0].Elements(root.Name.Namespace + "DocRoot").ToArray();
+        if (roots.Length != 1) return Unknown(local, "DocumentScopeUnavailable");
+        if (!OfdPackageReference.TryResolve("OFD.xml", roots[0].Value, out var entry))
+            return Unknown(local, "DocumentScopeUnavailable");
+        XElement? document;
+        try { document = xml.Read(entry)?.Root; }
+        catch (PackageBudgetExceededException) { return Unknown(local, "DocumentScopeUnavailable"); }
+        if (document == null || document.Name.LocalName != "Document" || !OfdPackageReference.SupportedNamespace(document.Name.Namespace))
+            return Unknown(local, "DocumentScopeUnavailable");
+        var results = ArchivalRuleCatalog.Rules.Select(rule => Evaluate(rule, document, entry)).ToArray();
+        return new ArchivalRuleReport(local, Array.AsReadOnly(results), entry);
     }
 
     private static ArchivalRuleReport Unknown(ArchivalPreflightReport local, string reason) =>
@@ -153,22 +161,4 @@ public sealed class ArchivalRuleService
 
     private static string Selector(XElement document, string element) =>
         "/{" + document.Name.NamespaceName + "}Document[1]/{" + document.Name.NamespaceName + "}" + element + "[1]";
-
-    private static bool Supported(string ns) => ns == "http://www.ofdspec.org" || ns == "http://www.ofdspec.org/2016";
-    private static bool UnsafePath(string path) => string.IsNullOrWhiteSpace(path) || path.Contains(":") ||
-        path.Contains("?") || path.Contains("#") || path.Contains("%") || path.Contains("\\") || path.StartsWith("//", StringComparison.Ordinal);
-
-    internal static XDocument? Read(OfdPackageArchive archive, string entry, ArchivalPreflightOptions options)
-    {
-        if (!archive.TryGetBytes(entry, out var bytes) || bytes.Length > options.MaxSingleXmlBytes) return null;
-        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null,
-            MaxCharactersInDocument = options.MaxSingleXmlBytes, MaxCharactersFromEntities = 1 };
-        try
-        {
-            using var source = new MemoryStream(bytes, false);
-            using var reader = XmlReader.Create(source, settings);
-            return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
-        }
-        catch (XmlException) { return null; }
-    }
 }

@@ -270,8 +270,10 @@ public sealed class ArchivalDossierService
         foreach (var item in inputs)
             records.Add(new ArchivalEvidenceRecord(item, await Read(item.Content, item.Id, null, maxTotalBytes).ConfigureAwait(false), sourceId.Sha256, resultId.Sha256));
         var checker = new ArchivalCoverageService();
-        var before = await checker.CheckAsync(sourceCopy, snapshot, cancellationToken).ConfigureAwait(false);
-        var after = await checker.CheckAsync(resultCopy, snapshot, cancellationToken).ConfigureAwait(false);
+        var beforeSnapshot = PreflightPackageSnapshot.FromBytes(sourceCopy.ToArray(), sourceId.Sha256);
+        var afterSnapshot = PreflightPackageSnapshot.FromBytes(resultCopy.ToArray(), resultId.Sha256);
+        var before = await checker.CheckSnapshotAsync(beforeSnapshot, snapshot, cancellationToken).ConfigureAwait(false);
+        var after = await checker.CheckSnapshotAsync(afterSnapshot, snapshot, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return new ArchivalDossierReport(profile, sourceId, resultId, before, after, records.AsReadOnly());
 

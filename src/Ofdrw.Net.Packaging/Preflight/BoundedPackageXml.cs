@@ -187,6 +187,9 @@ internal static class OfdPackageReference
     /// <summary>Children of <c>Document</c> in schema order (<see cref="OfdReferenceCatalog"/>).</summary>
     internal static IReadOnlyList<string> DocumentChildren => OfdReferenceCatalog.DocumentChildren;
 
+    /// <summary>Implicit sibling <c>PageRes.xml</c> beside a page or template content entry.</summary>
+    internal static string ImplicitPageResPath(string pageContentPath) => OfdReferenceCatalog.ImplicitPageResPath(pageContentPath);
+
     /// <summary>True for the two OFD namespaces read-only assessment understands.</summary>
     internal static bool SupportedNamespace(XNamespace ns) =>
         ns.NamespaceName == ShortNamespace || ns.NamespaceName == Namespace2016;

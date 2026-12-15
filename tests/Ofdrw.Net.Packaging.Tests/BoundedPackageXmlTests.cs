@@ -1,6 +1,10 @@
 using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Xml.Linq;
 using Ofdrw.Net.Packaging.Archive;
 using Ofdrw.Net.Packaging.Preflight;
@@ -104,5 +108,82 @@ public sealed class BoundedPackageXmlTests
         var root = XElement.Parse("<x:OFD xmlns:x='urn:other'><x:DocBody/><x:DocBody/></x:OFD>");
         Assert.Equal("/{<unsupported-namespace>}OFD[1]/{<unsupported-namespace>}DocBody[2]",
             OfdPackageReference.Selector(((XElement)root.LastNode!)));
+    }
+
+    [Fact]
+    public async Task ArchivalRuleServiceRejectsControlCharDocRootAsDocumentScopeUnavailable()
+    {
+        var entries = new Dictionary<string, byte[]>(System.StringComparer.OrdinalIgnoreCase)
+        {
+            ["OFD.xml"] = Encoding.UTF8.GetBytes("<OFD xmlns='http://www.ofdspec.org'><DocBody><DocRoot>Doc_0/Doc&#x07;.xml</DocRoot></DocBody></OFD>"),
+            ["Doc_0/Doc\u0007.xml"] = Encoding.UTF8.GetBytes("<Document xmlns='http://www.ofdspec.org'><Pages><Page ID='1' BaseLoc='P0/C.xml'/></Pages></Document>"),
+            ["Doc_0/P0/C.xml"] = Encoding.UTF8.GetBytes("<Page xmlns='http://www.ofdspec.org'><Content><Layer/></Content></Page>")
+        };
+        using var zipStream = ZipEntries(entries);
+        var report = await new ArchivalRuleService().CheckAsync(zipStream, new ArchivalPreflightOptions());
+        Assert.All(report.RuleResults, result =>
+        {
+            Assert.Equal(PreflightOutcome.Unknown, result.Outcome);
+            Assert.Equal("DocumentScopeUnavailable", result.ReasonCode);
+        });
+    }
+
+    [Fact]
+    public async Task ArchivalRuleServiceMapsDocumentNodeBudgetOverrunToUnknown()
+    {
+        var pages = string.Join("\n  ", Enumerable.Range(1, 10).Select(i => $"<Page ID='{i}' BaseLoc='P0/C.xml'/>"));
+        var entries = new Dictionary<string, byte[]>(System.StringComparer.OrdinalIgnoreCase)
+        {
+            ["OFD.xml"] = Encoding.UTF8.GetBytes("<OFD xmlns='http://www.ofdspec.org'><DocBody><DocRoot>Doc_0/Document.xml</DocRoot></DocBody></OFD>"),
+            ["Doc_0/Document.xml"] = Encoding.UTF8.GetBytes($"<Document xmlns='http://www.ofdspec.org'><Pages>\n  {pages}\n</Pages></Document>"),
+            ["Doc_0/P0/C.xml"] = Encoding.UTF8.GetBytes("<Page xmlns='http://www.ofdspec.org'/>")
+        };
+        using var zipStream = ZipEntries(entries);
+        var options = new ArchivalPreflightOptions { MaxXmlNodes = 12 };
+        var report = await new ArchivalRuleService().CheckAsync(zipStream, options);
+        Assert.Equal(PreflightRunState.Incomplete, report.LocalPreflight.RunState);
+        Assert.All(report.RuleResults, result =>
+        {
+            Assert.Equal(PreflightOutcome.Unknown, result.Outcome);
+            Assert.Equal("DocumentScopeUnavailable", result.ReasonCode);
+        });
+    }
+
+    [Fact]
+    public async Task PreflightPackageSnapshotDoesNotCacheCancelledLoad()
+    {
+        var entries = new Dictionary<string, byte[]>(System.StringComparer.OrdinalIgnoreCase)
+        {
+            ["OFD.xml"] = Encoding.UTF8.GetBytes("<OFD xmlns='http://www.ofdspec.org'><DocBody><DocRoot>Doc_0/Document.xml</DocRoot></DocBody></OFD>"),
+            ["Doc_0/Document.xml"] = Encoding.UTF8.GetBytes("<Document xmlns='http://www.ofdspec.org'><Pages><Page ID='1' BaseLoc='P0/C.xml'/></Pages></Document>"),
+            ["Doc_0/P0/C.xml"] = Encoding.UTF8.GetBytes("<Page xmlns='http://www.ofdspec.org'><Content><Layer/></Content></Page>")
+        };
+        using var zipStream = ZipEntries(entries);
+        var snapshot = PreflightPackageSnapshot.FromBytes(zipStream.ToArray());
+        var loadOptions = new OfdPackageLoadOptions();
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<System.OperationCanceledException>(() => snapshot.LoadArchiveAsync(loadOptions, cts.Token));
+        Assert.Null(snapshot.TryGetCachedArchive(loadOptions));
+
+        var loaded = await snapshot.LoadArchiveAsync(loadOptions, CancellationToken.None);
+        Assert.True(loaded.Succeeded);
+        Assert.Same(loaded.Archive, snapshot.TryGetCachedArchive(loadOptions));
+    }
+
+    private static MemoryStream ZipEntries(IDictionary<string, byte[]> entries)
+    {
+        var stream = new MemoryStream();
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var pair in entries.OrderBy(item => item.Key, System.StringComparer.Ordinal))
+            {
+                using var target = zip.CreateEntry(pair.Key).Open();
+                target.Write(pair.Value, 0, pair.Value.Length);
+            }
+        }
+        stream.Position = 0;
+        return stream;
     }
 }

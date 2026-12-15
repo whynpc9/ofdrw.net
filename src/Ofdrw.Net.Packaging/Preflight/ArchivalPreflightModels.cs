@@ -65,7 +65,8 @@ public sealed class ArchivalPreflightOptions
         if (LoadOptions == null) throw new ArgumentException("LoadOptions is required.", nameof(LoadOptions));
         var load = LoadOptions;
         if (MaxXmlBytes <= 0 || MaxSingleXmlBytes <= 0 || MaxXmlDepth <= 0 || MaxXmlNodes <= 0 ||
-            MaxReferences <= 0 || MaxResults < 12) throw new ArgumentOutOfRangeException(nameof(ArchivalPreflightOptions));
+            MaxReferences <= 0 || MaxResults < 12 || load.MaxInputBytes <= 0)
+            throw new ArgumentOutOfRangeException(nameof(ArchivalPreflightOptions));
         return new ArchivalPreflightOptions
         {
             RequireSingleDocument = RequireSingleDocument, RequireNoEncryption = RequireNoEncryption,
@@ -74,7 +75,7 @@ public sealed class ArchivalPreflightOptions
             RecognizeKnownCustomTags = RecognizeKnownCustomTags,
             LoadOptions = new OfdPackageLoadOptions
             {
-                MaxInputBytes = load.MaxInputBytes, MaxEntryCount = load.MaxEntryCount,
+                DocumentIndex = load.DocumentIndex, MaxInputBytes = load.MaxInputBytes, MaxEntryCount = load.MaxEntryCount,
                 MaxEntryUncompressedBytes = load.MaxEntryUncompressedBytes,
                 MaxTotalUncompressedBytes = load.MaxTotalUncompressedBytes, MaxCompressionRatio = load.MaxCompressionRatio,
                 MaxPageCount = load.MaxPageCount, MaxAnnotationObjectCount = load.MaxAnnotationObjectCount,

@@ -120,27 +120,35 @@ public sealed class ArchivalCoverageService
         if (!input.CanRead || !input.CanSeek || input.Position != 0)
             throw new ArgumentException("A seekable input at position zero is required.", nameof(input));
         var snapshot = options.Snapshot();
-        try
+        var packageSnapshot = await PreflightPackageSnapshot.TryCaptureAsync(
+            input, snapshot.LoadOptions.MaxInputBytes, computeSha256: false, cancellationToken).ConfigureAwait(false)
+            ?? PreflightPackageSnapshot.CreateOversizeMarker();
+        return await CheckSnapshotAsync(packageSnapshot, snapshot, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task<ArchivalCoverageReport> CheckSnapshotAsync(PreflightPackageSnapshot packageSnapshot,
+        ArchivalPreflightOptions snapshot, CancellationToken cancellationToken = default)
+    {
+        var foundational = await new ArchivalRuleService().CheckSnapshotAsync(packageSnapshot, snapshot, cancellationToken).ConfigureAwait(false);
+        var loaded = await packageSnapshot.LoadArchiveAsync(snapshot.LoadOptions, cancellationToken).ConfigureAwait(false);
+        if (!loaded.Succeeded) return Unknown(foundational, "InputRejected");
+        var archive = loaded.Archive!;
+        var marker = KnownEncryptionMarker(archive);
+        if (foundational.LocalPreflight.RunState != PreflightRunState.Complete)
+            return Unknown(foundational, "LocalInspectionIncomplete", marker);
+        var xml = new BoundedPackageXml(archive, snapshot, cancellationToken, XmlNodeCharging.NodesAndAttributes, LoadOptions.PreserveWhitespace);
+        XElement? root;
+        try { root = xml.Read("OFD.xml")?.Root; }
+        catch (PackageBudgetExceededException) { return Unknown(foundational, "RootScopeUnavailable", marker); }
+        if (root == null || root.Name.LocalName != "OFD" || !OfdPackageReference.SupportedNamespace(root.Name.Namespace))
+            return Unknown(foundational, "RootScopeUnavailable", marker);
+        var results = new List<ArchivalCoverageRuleResult>
         {
-            var foundational = await new ArchivalRuleService().CheckAsync(input, snapshot, cancellationToken).ConfigureAwait(false);
-            OfdPackageArchive archive;
-            try { archive = await new OfdPackageLoader().LoadAsync(input, snapshot.LoadOptions, cancellationToken).ConfigureAwait(false); }
-            catch (InvalidDataException) { return Unknown(foundational, "InputRejected"); }
-            var marker = KnownEncryptionMarker(archive);
-            if (foundational.LocalPreflight.RunState != PreflightRunState.Complete)
-                return Unknown(foundational, "LocalInspectionIncomplete", marker);
-            var root = ArchivalRuleService.Read(archive, "OFD.xml", snapshot)?.Root;
-            if (root == null || root.Name.LocalName != "OFD" || !Supported(root.Name.NamespaceName))
-                return Unknown(foundational, "RootScopeUnavailable", marker);
-            var results = new List<ArchivalCoverageRuleResult>
-            {
-                DocType(root), DocumentCount(root), DocumentActions(archive, root, snapshot)
-            };
-            results.AddRange(new ArchivalStructuralCoverage(archive, root, snapshot, cancellationToken).Check());
-            results.Add(marker);
-            return new ArchivalCoverageReport(foundational, results.AsReadOnly());
-        }
-        finally { input.Position = 0; }
+            DocType(root), DocumentCount(root), DocumentActions(xml, root)
+        };
+        results.AddRange(new ArchivalStructuralCoverage(archive, root, snapshot, cancellationToken, xml).Check());
+        results.Add(marker);
+        return new ArchivalCoverageReport(foundational, results.AsReadOnly());
     }
 
     private static ArchivalCoverageReport Unknown(ArchivalRuleReport foundational, string reason,
@@ -174,8 +182,7 @@ public sealed class ArchivalCoverageService
         return Result(rule, PreflightOutcome.Pass, "SingleDocument", selector, "Recognized DocBody count=1");
     }
 
-    private static ArchivalCoverageRuleResult DocumentActions(OfdPackageArchive archive,
-        XElement root, ArchivalPreflightOptions options)
+    private static ArchivalCoverageRuleResult DocumentActions(BoundedPackageXml xml, XElement root)
     {
         var rule = ArchivalCoverageRuleCatalog.Rules[2];
         var rootNs = root.Name.Namespace;
@@ -189,21 +196,17 @@ public sealed class ArchivalCoverageService
             return Result(rule, PreflightOutcome.Unknown, "DocumentScopeUnavailable", "<document>",
                 "Document root unresolved", "<input>");
         var foreignRoot = bodies[0].Elements().Any(x => x.Name.LocalName == "DocRoot" && x.Name.Namespace != rootNs);
-        var documentPath = roots[0].Value.Trim();
-        if (string.IsNullOrWhiteSpace(documentPath) || documentPath.Contains(":") || documentPath.Contains("?") ||
-            documentPath.Contains("#") || documentPath.Contains("%") || documentPath.Contains("\\") ||
-            documentPath.StartsWith("//", StringComparison.Ordinal))
+        if (!OfdPackageReference.TryResolve("OFD.xml", roots[0].Value, out var entry))
             return Result(rule, PreflightOutcome.Unknown, "DocumentScopeUnavailable", "<document>",
                 "Document root unresolved", "<input>");
-        string entry;
-        try { entry = OfdPackagePath.Resolve("OFD.xml", documentPath); }
-        catch (InvalidDataException)
+        XElement? document;
+        try { document = xml.Read(entry)?.Root; }
+        catch (PackageBudgetExceededException)
         {
             return Result(rule, PreflightOutcome.Unknown, "DocumentScopeUnavailable", "<document>",
-                "Document root unresolved", "<input>");
+                "Document root unsupported", entry);
         }
-        var document = ArchivalRuleService.Read(archive, entry, options)?.Root;
-        if (document == null || document.Name.LocalName != "Document" || !Supported(document.Name.NamespaceName))
+        if (document == null || document.Name.LocalName != "Document" || !OfdPackageReference.SupportedNamespace(document.Name.Namespace))
             return Result(rule, PreflightOutcome.Unknown, "DocumentScopeUnavailable", "<document>",
                 "Document root unsupported", entry);
         var ns = document.Name.Namespace;
@@ -272,5 +275,4 @@ public sealed class ArchivalCoverageService
     }
 
     private static string Selector(XElement root) => "/{" + root.Name.NamespaceName + "}OFD[1]";
-    private static bool Supported(string ns) => ns == "http://www.ofdspec.org" || ns == "http://www.ofdspec.org/2016";
 }

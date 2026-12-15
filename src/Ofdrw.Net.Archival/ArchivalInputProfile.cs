@@ -86,29 +86,12 @@ public sealed class ArchivalAssessmentOptions
         ArchivalInputProfile.All.FirstOrDefault(x => x.Id == ProfileId) ??
         throw new ArgumentException("Unknown archival input profile.", nameof(ProfileId));
 
-    // ArchivalPreflightOptions.Snapshot is internal to Packaging; copy the public values with the same validation.
     internal ArchivalPreflightOptions SnapshotPreflight()
     {
         var source = Preflight ?? throw new ArgumentException("Preflight options are required.", nameof(Preflight));
-        var load = source.LoadOptions ?? throw new ArgumentException("LoadOptions is required.", nameof(Preflight));
-        if (source.MaxXmlBytes <= 0 || source.MaxSingleXmlBytes <= 0 || source.MaxXmlDepth <= 0 || source.MaxXmlNodes <= 0 ||
-            source.MaxReferences <= 0 || source.MaxResults < 12 || load.MaxInputBytes <= 0)
-            throw new ArgumentOutOfRangeException(nameof(Preflight));
-        return new ArchivalPreflightOptions
-        {
-            RequireSingleDocument = source.RequireSingleDocument, RequireNoEncryption = source.RequireNoEncryption,
-            MaxXmlBytes = source.MaxXmlBytes, MaxSingleXmlBytes = source.MaxSingleXmlBytes, MaxXmlDepth = source.MaxXmlDepth,
-            MaxXmlNodes = source.MaxXmlNodes, MaxReferences = source.MaxReferences, MaxResults = source.MaxResults,
-            RecognizeKnownCustomTags = true,
-            LoadOptions = new OfdPackageLoadOptions
-            {
-                DocumentIndex = load.DocumentIndex, MaxInputBytes = load.MaxInputBytes, MaxEntryCount = load.MaxEntryCount,
-                MaxEntryUncompressedBytes = load.MaxEntryUncompressedBytes,
-                MaxTotalUncompressedBytes = load.MaxTotalUncompressedBytes, MaxCompressionRatio = load.MaxCompressionRatio,
-                MaxPageCount = load.MaxPageCount, MaxAnnotationObjectCount = load.MaxAnnotationObjectCount,
-                MaxAnnotationXmlBytes = load.MaxAnnotationXmlBytes
-            }
-        };
+        var copy = source.Snapshot();
+        copy.RecognizeKnownCustomTags = true;
+        return copy;
     }
 }
 

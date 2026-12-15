@@ -69,14 +69,12 @@ public sealed class ArchivalCopyConverter
             if (file.ReadByte() != -1) throw new IOException("Input grew during snapshot acquisition.");
         }
         var beforeSha = Hash(sourceBytes);
-        ArchivalRuleReport before;
-        OfdPackageArchive original;
-        using (var stream = new MemoryStream(sourceBytes, false))
-        {
-            before = await new ArchivalRuleService().CheckAsync(stream, snapshotOptions, cancellationToken).ConfigureAwait(false);
-            stream.Position = 0;
-            original = await new OfdPackageLoader().LoadAsync(stream, snapshotOptions.LoadOptions, cancellationToken).ConfigureAwait(false);
-        }
+        var beforeSnapshot = PreflightPackageSnapshot.FromBytes(sourceBytes, beforeSha);
+        var before = await new ArchivalRuleService().CheckSnapshotAsync(beforeSnapshot, snapshotOptions, cancellationToken).ConfigureAwait(false);
+        var loadedOriginal = await beforeSnapshot.LoadArchiveAsync(snapshotOptions.LoadOptions, cancellationToken).ConfigureAwait(false);
+        if (!loadedOriginal.Succeeded)
+            throw new InvalidDataException(loadedOriginal.FailureReason ?? "Input rejected.");
+        var original = loadedOriginal.Archive!;
         if (before.LocalPreflight.RuleResults.Any(x => x.RuleId == "APF-006" &&
                 (x.Outcome == PreflightOutcome.Pass || x.Outcome == PreflightOutcome.Fail)) ||
             original.EntryNames.Any(x => x.IndexOf("/Signs/", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -88,8 +86,17 @@ public sealed class ArchivalCopyConverter
             before.RuleResults.Any(x => x.Outcome == PreflightOutcome.Unknown) || before.DocumentEntry == null)
             throw new InvalidDataException("Preflight is incomplete, failed, or uncertain; no copy was produced.");
 
-        var document = ArchivalRuleService.Read(original, before.DocumentEntry, snapshotOptions)
-            ?? throw new InvalidDataException("Document XML cannot be read safely.");
+        XDocument? document;
+        try
+        {
+            document = new BoundedPackageXml(original, snapshotOptions, cancellationToken, XmlNodeCharging.Nodes, LoadOptions.PreserveWhitespace)
+                .Read(before.DocumentEntry);
+        }
+        catch (PackageBudgetExceededException ex)
+        {
+            throw new InvalidDataException("Document XML cannot be read safely.", ex);
+        }
+        if (document == null) throw new InvalidDataException("Document XML cannot be read safely.");
         var root = document.Root ?? throw new InvalidDataException("Document XML has no root.");
         var removed = new List<string>();
         foreach (var handler in ArchivalRuleHandlers.Supported)
@@ -124,14 +131,12 @@ public sealed class ArchivalCopyConverter
                     compression[name] = attempt == 0 ? CompressionLevel.Fastest : CompressionLevel.NoCompression;
             }
             byte[] outputBytes = File.ReadAllBytes(temporary);
-            ArchivalRuleReport after;
-            OfdPackageArchive verified;
-            using (var stream = new MemoryStream(outputBytes, false))
-            {
-                after = await new ArchivalRuleService().CheckAsync(stream, snapshotOptions, cancellationToken).ConfigureAwait(false);
-                stream.Position = 0;
-                verified = await new OfdPackageLoader().LoadAsync(stream, snapshotOptions.LoadOptions, cancellationToken).ConfigureAwait(false);
-            }
+            var afterSnapshot = PreflightPackageSnapshot.FromBytes(outputBytes);
+            var after = await new ArchivalRuleService().CheckSnapshotAsync(afterSnapshot, snapshotOptions, cancellationToken).ConfigureAwait(false);
+            var loadedVerified = await afterSnapshot.LoadArchiveAsync(snapshotOptions.LoadOptions, cancellationToken).ConfigureAwait(false);
+            if (!loadedVerified.Succeeded)
+                throw new InvalidDataException(loadedVerified.FailureReason ?? "Postflight verification failed.");
+            var verified = loadedVerified.Archive!;
             if (after.SummaryOutcome != PreflightOutcome.Pass || after.LocalPreflight.RunState != PreflightRunState.Complete ||
                 after.LocalPreflight.RuleResults.Any(x => x.Outcome == PreflightOutcome.Fail || x.Outcome == PreflightOutcome.Unknown) ||
                 !original.EntryNames.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).SequenceEqual(verified.EntryNames.OrderBy(x => x, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase) ||

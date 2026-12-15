@@ -41,11 +41,11 @@ internal sealed class ArchivalStructuralCoverage
     private XNamespace documentNamespace = XNamespace.None;
 
     internal ArchivalStructuralCoverage(OfdPackageArchive archive, XElement root, ArchivalPreflightOptions options,
-        CancellationToken token)
+        CancellationToken token, BoundedPackageXml? sharedReader = null)
     {
         this.archive = archive; this.root = root; this.options = options; this.token = token;
         // Attributes count as nodes and whitespace is preserved; a budget overrun leaves the entry unreadable.
-        reader = new BoundedPackageXml(archive, options, token, XmlNodeCharging.NodesAndAttributes, LoadOptions.PreserveWhitespace);
+        reader = sharedReader ?? new BoundedPackageXml(archive, options, token, XmlNodeCharging.NodesAndAttributes, LoadOptions.PreserveWhitespace);
     }
 
     internal IReadOnlyList<ArchivalCoverageRuleResult> Check()
