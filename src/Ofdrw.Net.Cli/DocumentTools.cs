@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Xml.Linq;
 using Ofdrw.Net.Core.Models;
 using Ofdrw.Net.Layout.Editing;
 using Ofdrw.Net.Packaging;
@@ -99,8 +98,7 @@ internal static partial class Cli
     {
         await using var input = File.OpenRead(path);
         var package = await new OfdReader().ReadAsync(input, new OfdPackageLoadOptions { DocumentIndex = documentIndex }, token);
-        using var root = new MemoryStream(package.PreservedEntries["OFD.xml"], false);
-        if (!allowMultiple && XDocument.Load(root).Root!.Elements().Count(node => node.Name.LocalName == "DocBody") != 1)
+        if (!allowMultiple && new OfdReader().ListDocuments(package, token).Count != 1)
             throw new NotSupportedException("Page editing requires a single DocBody; clean-signatures supports all documents.");
         return package;
     }

@@ -84,17 +84,6 @@ internal sealed class OfdKeywordAnalysis
         OfdKeywordSearchOptions? options, CancellationToken cancellationToken)
         => FindCore(source, pageIndexes, string.Empty, options, cancellationToken, Finalization.Independent, geometryOnly: true);
 
-    // Only the private file job uses this entry and immediately enters the
-    // shared synchronous clone/patch/Writer factory. It is not a freshness
-    // credential and cannot be carried across a callback, await or return.
-    internal OfdKeywordSearchResult FindForOwnedFile(OfdDocumentPackage source, int[] pageIndexes, string keyword,
-        OfdKeywordSearchOptions options, CancellationToken cancellationToken)
-    {
-        if (material is null || validateWholeSource is null || capture is null)
-            throw new InvalidOperationException("Owned file analysis requires the enclosing private operation.");
-        return FindCore(source, pageIndexes, keyword, options, cancellationToken, Finalization.ImmediateOwnedFileFactory);
-    }
-
     private OfdKeywordSearchResult FindCore(OfdDocumentPackage source, IReadOnlyList<int> pageIndexes, string keyword,
         OfdKeywordSearchOptions? options, CancellationToken cancellationToken, Finalization finalization, bool geometryOnly = false)
     {

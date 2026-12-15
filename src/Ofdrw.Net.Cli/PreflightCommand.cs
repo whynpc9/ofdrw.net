@@ -2,19 +2,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using Ofdrw.Net.Packaging.Preflight;
 
 internal static partial class Cli
 {
     private const string PreflightSchema = "ofdrw-cli-preflight/1";
-
-    private static readonly JsonSerializerOptions PreflightJson = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter() }
-    };
 
     // ofdrw preflight <input.ofd> [--json] [--output <report.json>] [--allow-multiple-documents] [--allow-encryption]
     // Exit: 0 complete and Pass/NotApplicable, 2 Fail, 3 Unknown or incomplete, 1 usage/IO, 130 cancelled.
@@ -90,9 +82,9 @@ internal static partial class Cli
                 // File name only: the report must not reveal directory structure.
                 ["input"] = new JsonObject { ["fileName"] = Path.GetFileName(input), ["bytes"] = length, ["sha256"] = sha256 },
                 ["ruleOutcomes"] = outcomes,
-                ["report"] = JsonSerializer.SerializeToNode(report, PreflightJson)
+                ["report"] = JsonSerializer.SerializeToNode(report, CliJson.PreflightReport)
             };
-            var text = document.ToJsonString(PreflightJson) + Environment.NewLine;
+            var text = document.ToJsonString(CliJson.PreflightReport) + Environment.NewLine;
             if (outputPath is null) Console.Out.Write(text);
             else
             {

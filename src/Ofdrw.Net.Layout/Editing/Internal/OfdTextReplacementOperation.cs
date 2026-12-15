@@ -37,20 +37,6 @@ internal sealed class OfdTextReplacementOperation : IDisposable
     internal OfdTextReplacementOperation(OfdDocumentPackage source, OfdTextReplacementOptions options, CancellationToken token)
         : this(source, options, token, new OfdControlledEditContext(new OfdModelLimits { MaxMaterializedBytes = options.Limits.MaxMaterializedBytes })) { }
 
-    internal static OfdTextReplacementOperation ForFileSession(OfdTextReplacementFileSession session,
-        OfdDocumentPackage source, OfdControlledEditContext context, CancellationToken token)
-    {
-        session.ClaimPreparation(source, context, token);
-        return new OfdTextReplacementOperation(source, session.Options, token, context);
-    }
-
-    internal static OfdTextReplacementOperation ForOwnedFileSession(OfdTextReplacementFileSession session,
-        OfdDocumentPackage source, OfdControlledEditContext context, CancellationToken token)
-    {
-        session.ClaimOwnedPreparation(source, context, token);
-        return new OfdTextReplacementOperation(source, session.Options, token, context);
-    }
-
     internal static OfdTextReplacementOperation ForPrivateSave(OfdDocumentPackage source, OfdControlledEditContext context,
         OfdSerializedGuard actualTransferredGuard, OfdTextReplacementOptions options, CancellationToken token)
         => new(source, options, token, context, actualTransferredGuard ?? throw new ArgumentNullException(nameof(actualTransferredGuard)));
@@ -58,7 +44,7 @@ internal sealed class OfdTextReplacementOperation : IDisposable
     private OfdTextReplacementOperation(OfdDocumentPackage source, OfdTextReplacementOptions options, CancellationToken token,
         OfdControlledEditContext context, OfdSerializedGuard? actualTransferredGuard = null)
     {
-        // Every replacement route (public replacer, file session, CLI private save) enters here.
+        // Every replacement route (public replacer and CLI private save) enters here.
         OfdArchivalEditGuard.ThrowIfArchival(source, "OfdTextReplacer.Replace");
         Options = options; Source = source; preparationToken = token;
         Context = context; Context.AssertActive();

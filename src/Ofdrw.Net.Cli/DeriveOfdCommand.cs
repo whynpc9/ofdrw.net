@@ -48,7 +48,7 @@ internal static partial class Cli
                 ["changedEntry"] = result.ChangedEntry,
                 ["inheritsArchivalConclusion"] = result.InheritsArchivalConclusion
             };
-            try { Console.Out.Write(document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine); } catch { }
+            try { Console.Out.Write(document.ToJsonString(CliJson.PlainIndented) + Environment.NewLine); } catch { }
             return 0;
         }
         WriteSuccessNotification(string.Join(Environment.NewLine,

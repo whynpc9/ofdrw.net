@@ -139,39 +139,6 @@ public sealed class OfdTextReplacer
         return PrepareKeywordOperation(operation, pageIndexes, keyword, replacementText, cancellationToken)!;
     }
 
-    internal OfdTextReplacementResult ReplaceControlled(OfdTextReplacementFileSession session, IReadOnlyList<int>? pageIndexes,
-        string keyword, string replacementText, CancellationToken cancellationToken)
-    {
-        if (keyword is null) throw new ArgumentNullException(nameof(keyword));
-        if (keyword.Length == 0) throw new ArgumentException("Keyword cannot be empty.", nameof(keyword));
-        if (replacementText is null) throw new ArgumentNullException(nameof(replacementText));
-        if (replacementText.Length > session.Options.Limits.MaxReplacementUtf16Units) throw new InvalidDataException("ReplacementTextLimit");
-        var operation = OfdTextReplacementOperation.ForFileSession(session, session.BoundSource, session.BoundContext, cancellationToken);
-        return PrepareKeywordOperation(operation, pageIndexes, keyword, replacementText, cancellationToken)!;
-    }
-
-    internal async Task PrepareAndWriteKeywordForOwnedAsync(OfdTextReplacementFileSession session, OfdDocumentPackage source,
-        OfdControlledEditContext context, int[]? pageIndexes, string keyword, string replacementText, CancellationToken token)
-    {
-        if (keyword is null) throw new ArgumentNullException(nameof(keyword));
-        if (keyword.Length == 0) throw new ArgumentException("Keyword cannot be empty.", nameof(keyword));
-        if (replacementText is null) throw new ArgumentNullException(nameof(replacementText));
-        if (replacementText.Length > session.Options.Limits.MaxReplacementUtf16Units) throw new InvalidDataException("ReplacementTextLimit");
-        var operation = OfdTextReplacementOperation.ForOwnedFileSession(session, source, context, token);
-        try
-        {
-            var analysis = AnalyzeKeywordOperation(operation, pageIndexes, keyword, replacementText, token, session);
-            await FinishOwnedWriteAsync(session, operation, analysis.Requests, analysis.Roots, token).ConfigureAwait(false);
-        }
-        catch (Exception error)
-        {
-            // Terminal state precedes diagnostics and all owned cleanup.
-            session.FailOwnedPreparation(); operation.Fail(error);
-            try { operation.Dispose(); } catch { }
-            throw;
-        }
-    }
-
     private OfdTextReplacementResult PrepareKeywordOperation(OfdTextReplacementOperation operation, IReadOnlyList<int>? pageIndexes,
         string keyword, string replacementText, CancellationToken cancellationToken)
     {
@@ -188,7 +155,7 @@ public sealed class OfdTextReplacer
     // and the private write-through route. It never returns a Writer or candidate.
     private (OfdTextReplacement[] Requests, List<OfdTextReplacementRoot>? Roots, OfdKeywordSearchResult Found, OfdOwnedHostClosure? Closure) AnalyzeKeywordOperation(
         OfdTextReplacementOperation operation, IReadOnlyList<int>? pageIndexes, string keyword, string replacementText,
-        CancellationToken cancellationToken, OfdTextReplacementFileSession? ownedFile = null, PrivateAnalysis? privateAnalysis = null)
+        CancellationToken cancellationToken, PrivateAnalysis? privateAnalysis = null)
     {
         var source = operation.Source!; var policies = operation.Options;
         operation.Begin("ValidateReplacement");
@@ -224,12 +191,8 @@ public sealed class OfdTextReplacer
                 if (requests.Any(value => value.ReplacementText != value.Hit.MatchedText))
                 {
                     var pages = AffectedPages(requests, operation, cancellationToken);
-                    var expectation = ownedFile?.CreateGeometryExpectation(operation, capture, pages.Count);
-                    if (privateAnalysis is not null) expectation = operation.BeginGeometryExpectation(capture, pages.Count);
+                    var expectation = privateAnalysis is not null ? operation.BeginGeometryExpectation(capture, pages.Count) : null;
                     roots = OfdTextReplacementFitAdapter.Plan(capture, requests, operation, cancellationToken, pages, expectation);
-                    // File creation stays inside the private capture phase,
-                    // before final provider Dispose and its source/font checks.
-                    ownedFile?.CreateOwnedOutputSpool(operation, cancellationToken);
                 }
             };
         OfdOwnedHostClosure? closure = null;
@@ -237,15 +200,12 @@ public sealed class OfdTextReplacer
             ? OfdKeywordAnalysis.FindPrivateOwned(privateAnalysis.Claim, privateAnalysis.Host, source, operation.Context,
                 (int[])pageIndexes, keyword, locatorLimits, policies.SearchOptions, captureMatches, operation.BeforeCallback,
                 out closure, cancellationToken)
-            : ownedFile is null
-                ? OfdKeywordEditSource.Analyze(source, pageIndexes, keyword, provider, locatorLimits, policies.SearchOptions,
-                    operation.Context.Material, () => operation.Validate(cancellationToken), captureMatches, cancellationToken, operation.BeforeCallback)
-                : OfdKeywordEditSource.AnalyzeForOwnedFile(source, (int[])pageIndexes, keyword, provider, locatorLimits, policies.SearchOptions,
-                    operation.Context.Material, () => operation.Validate(cancellationToken), captureMatches, cancellationToken, operation.BeforeCallback);
+            : OfdKeywordEditSource.Analyze(source, pageIndexes, keyword, provider, locatorLimits, policies.SearchOptions,
+                operation.Context.Material, () => operation.Validate(cancellationToken), captureMatches, cancellationToken, operation.BeforeCallback);
         operation.RecordAnalysis(found);
         // No callback or await is inserted after the final actual provider
         // Dispose. The caller proceeds directly to its private batch/factory.
-        if (ownedFile is not null || privateAnalysis is not null)
+        if (privateAnalysis is not null)
         {
             operation.CloseGeometryPreparation(); operation.Mark("MeasuredAndClosedProvider");
         }
@@ -295,37 +255,6 @@ public sealed class OfdTextReplacer
                 throw new NotSupportedException("UnprovedReplacementOverlayNeighbors");
         }
         return pages;
-    }
-    private static async Task FinishOwnedWriteAsync(OfdTextReplacementFileSession session, OfdTextReplacementOperation operation,
-        OfdTextReplacement[] requests, List<OfdTextReplacementRoot>? roots, CancellationToken token)
-    {
-        if (roots is null)
-        {
-            // No-op has no clone/Writer entry to discharge final freshness.
-            operation.Validate(token); operation.Mark("PreparedOwnedNoOp");
-            operation.Context.Material.ChargeCopy(512L * requests.Length + 256, token);
-            session.AcceptOwnedNoOp(operation, requests.Select(value => new OfdTextReplacementObservation(value)).ToArray());
-            return;
-        }
-        operation.Begin("ContinuousOwnedWriteFactory");
-        var changedCount = 0;
-        foreach (var root in roots)
-        {
-            token.ThrowIfCancellationRequested();
-            if (!root.Plan.Requests.All(value => value.Disposition == OfdTextFitDisposition.Unchanged)) changedCount++;
-        }
-        operation.Context.Material.ChargeCopy(128L + 32L * changedCount, token);
-        var edits = new OfdRetainedTextEdit[changedCount]; var index = 0;
-        foreach (var root in roots)
-        {
-            token.ThrowIfCancellationRequested();
-            if (!root.Plan.Requests.All(value => value.Disposition == OfdTextFitDisposition.Unchanged))
-                edits[index++] = new OfdRetainedTextEdit(root.Owner, root.Slots);
-        }
-        using var batch = OfdRetainedTextEditBatch.Capture(operation.Source!, operation.SourceGuard!, operation.Context, edits, token);
-        // The real shared factory starts on this stack. No prepared capability,
-        // callback, reporting return or await occurs before its closed prefix.
-        await session.WriteContinuousOwnedAsync(operation, batch, requests, token).ConfigureAwait(false);
     }
 
     private static OfdTextReplacementResult Finish(OfdTextReplacementOperation operation, OfdTextReplacement[] requests,

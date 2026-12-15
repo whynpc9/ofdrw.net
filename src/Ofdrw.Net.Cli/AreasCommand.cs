@@ -34,8 +34,7 @@ internal static partial class Cli
                 continue;
             }
             if (values.ContainsKey(arg)) throw new ArgumentException($"Duplicate option: {arg}");
-            if (index + 1 >= args.Length) throw new ArgumentException($"{arg} requires a value.");
-            values[arg] = args[++index];
+            values[arg] = CliOptionCursor.RequireValue(args, ref index, arg);
         }
 
         if (positionals.Count != (list ? 1 : 2))
@@ -85,7 +84,7 @@ internal static partial class Cli
             });
         }
         var document = new JsonObject { ["schema"] = AreasSchema, ["areas"] = items };
-        Console.WriteLine(document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        Console.WriteLine(document.ToJsonString(CliJson.PlainIndented));
     }
 
     private static string FormatMillimeters(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);

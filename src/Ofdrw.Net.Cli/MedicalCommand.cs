@@ -7,14 +7,6 @@ using Ofdrw.Net.Packaging.Preflight;
 internal static partial class Cli
 {
     private const string MedicalSchema = "ofdrw-cli-medical-assessment/1";
-    // Same shape as PreflightJson, defined here: static initializers in other partial files run in no fixed order.
-    private static readonly JsonSerializerOptions MedicalJson = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
 
     // ofdrw medical assess <input.ofd> [--json] [--output <report.json>]
     //   [--patient-field NAME] [--file-type-field NAME] [--secret-level-field NAME] [--no-metadata-mapping]
@@ -101,9 +93,9 @@ internal static partial class Cli
                         .Select(x => (JsonNode?)JsonValue.Create(x.Clause)).ToArray()),
                     ["uncheckedClauses"] = report.Document.UncheckedClauses.Count
                 },
-                ["report"] = JsonSerializer.SerializeToNode(report, MedicalJson)
+                ["report"] = JsonSerializer.SerializeToNode(report, CliJson.MedicalReport)
             };
-            var text = document.ToJsonString(MedicalJson) + Environment.NewLine;
+            var text = document.ToJsonString(CliJson.MedicalReport) + Environment.NewLine;
             if (outputPath is null) Console.Out.Write(text);
             else
             {
@@ -128,8 +120,5 @@ internal static partial class Cli
     }
 
     private static string RequireValue(string[] args, ref int index, string name)
-    {
-        if (index + 1 >= args.Length || args[index + 1].Length == 0) throw new ArgumentException($"{name} requires a value.");
-        return args[++index];
-    }
+        => CliOptionCursor.RequireValue(args, ref index, name, rejectEmpty: true);
 }
