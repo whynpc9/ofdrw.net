@@ -95,22 +95,20 @@ public sealed class CliKernelTests : IDisposable
         Assert.DoesNotContain(@"\u4E2D", medicalOut);
     }
 
-    [Fact]
+    [Audit004RegressionTests.SymbolicLinkFact]
     public void ConversionPathIdentity_SupportsDiamondAllows40HopsAndRejectsOver40AndCycles()
     {
-        if (OperatingSystem.IsWindows()) return;
-
         var targetDir = Path.Combine(_directory, "real");
         Directory.CreateDirectory(targetDir);
         var targetFile = Path.Combine(targetDir, "doc.ofd");
         File.WriteAllText(targetFile, "x");
-        var link = Path.Combine(_directory, "link");
-        Directory.CreateSymbolicLink(link, "real");
+        Directory.CreateSymbolicLink(Path.Combine(_directory, "link"), "real");
 
-        // Active-stack resolution permits revisiting the same symlink after '..' unwinds it.
-        var diamond = Path.Combine(_directory, "link", "..", "link", "doc.ofd");
-        var resolvedDiamond = ConversionPathIdentity.ResolveCanonicalPath(diamond);
+        // Active-stack resolution inside a link target permits revisiting 'link' after '..' unwinds it.
+        var diamondDir = Path.Combine(_directory, "diamond");
+        Directory.CreateSymbolicLink(diamondDir, Path.Combine("link", "..", "link"));
         var resolvedDirect = ConversionPathIdentity.ResolveCanonicalPath(targetFile);
+        var resolvedDiamond = ConversionPathIdentity.ResolveCanonicalPath(Path.Combine(diamondDir, "doc.ofd"));
         Assert.Equal(resolvedDirect, resolvedDiamond);
 
         // True cycle rejects cleanly.
@@ -120,14 +118,35 @@ public sealed class CliKernelTests : IDisposable
         Directory.CreateSymbolicLink(cycleB, cycleA);
         Assert.Throws<IOException>(() => ConversionPathIdentity.ResolveCanonicalPath(Path.Combine(cycleA, "doc.ofd")));
 
-        // Sequential non-nested symlinks beyond 40 total hops reject while <= 40 succeed.
-        var underLimitSegments = string.Concat(Enumerable.Repeat("link" + Path.DirectorySeparatorChar + ".." + Path.DirectorySeparatorChar, 19));
-        var allowed = Path.Combine(_directory, underLimitSegments + "link", "doc.ofd");
-        Assert.Equal(resolvedDirect, ConversionPathIdentity.ResolveCanonicalPath(allowed));
+        // Chained symlinks <= 40 total hops succeed while > 40 reject.
+        Directory.CreateSymbolicLink(Path.Combine(_directory, "chain_0"), "real");
+        for (var i = 1; i <= 41; i++)
+            Directory.CreateSymbolicLink(Path.Combine(_directory, $"chain_{i}"), $"chain_{i - 1}");
 
-        var overLimitSegments = string.Concat(Enumerable.Repeat("link" + Path.DirectorySeparatorChar + ".." + Path.DirectorySeparatorChar, 41));
-        var rejected = Path.Combine(_directory, overLimitSegments + "doc.ofd");
-        Assert.Throws<IOException>(() => ConversionPathIdentity.ResolveCanonicalPath(rejected));
+        Assert.Equal(resolvedDirect, ConversionPathIdentity.ResolveCanonicalPath(Path.Combine(_directory, "chain_19", "doc.ofd")));
+        Assert.Throws<IOException>(() => ConversionPathIdentity.ResolveCanonicalPath(Path.Combine(_directory, "chain_41", "doc.ofd")));
+    }
+
+    [Audit004RegressionTests.SymbolicLinkFact]
+    public async Task PreflightOutput_ThroughDirectorySymlinkDotDot_RejectsOverwritingInput()
+    {
+        var workDir = Directory.CreateDirectory(Path.Combine(_directory, "work")).FullName;
+        var childDir = Directory.CreateDirectory(Path.Combine(_directory, "other", "child")).FullName;
+        var source = Path.Combine(workDir, "source.ofd");
+        var flow = new FlowDocument();
+        flow.Blocks.Add(new Paragraph("Safe content"));
+        await using (var stream = File.Create(source))
+            await new OfdPackageWriter().WriteAsync(flow.Render(), stream);
+        var originalBytes = await File.ReadAllBytesAsync(source);
+
+        Directory.CreateSymbolicLink(Path.Combine(workDir, "link"), childDir);
+        var aliasedOutput = Path.Combine(workDir, "link", "..", "source.ofd");
+
+        var (code, _, stderr) = await Run("preflight", source, "--json", "--output", aliasedOutput);
+
+        Assert.Equal(1, code);
+        Assert.Contains("different paths", stderr, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(originalBytes, await File.ReadAllBytesAsync(source));
     }
 
     private static void AssertMatchesPresetBytes(string rawStdout, JsonSerializerOptions options, bool expectTrailingNewLine)
@@ -189,6 +208,25 @@ public sealed class CliKernelTests : IDisposable
 
     public void Dispose()
     {
-        if (Directory.Exists(_directory)) Directory.Delete(_directory, true);
+        if (!Directory.Exists(_directory)) return;
+        DeleteDirectoryLinks(_directory);
+        Directory.Delete(_directory, true);
+    }
+
+    private static void DeleteDirectoryLinks(string directory)
+    {
+        foreach (var entry in Directory.GetFileSystemEntries(directory))
+        {
+            var info = new DirectoryInfo(entry);
+            if (info.LinkTarget is not null)
+            {
+                if (Directory.Exists(entry)) Directory.Delete(entry);
+                else File.Delete(entry);
+            }
+            else if (Directory.Exists(entry))
+            {
+                DeleteDirectoryLinks(entry);
+            }
+        }
     }
 }

@@ -19,21 +19,17 @@ internal static class ConversionPathIdentity
     {
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrEmpty(path)) _ = Path.GetFullPath(path);
-        if (OperatingSystem.IsWindows())
-        {
-            budget?.Decompose(path.Length, token);
-            return Path.GetFullPath(path);
-        }
+        var decomposedLength = Path.IsPathRooted(path)
+            ? path.Length
+            : checked(Directory.GetCurrentDirectory().Length + 1 + path.Length);
+        budget?.Decompose(decomposedLength, token);
 
-        // Anchor relative POSIX paths before walking components so '..' after a directory
-        // symlink resolves against the symlink target rather than being collapsed lexically first.
-        var anchored = Path.IsPathRooted(path) ? path : Path.Combine(Directory.GetCurrentDirectory(), path);
-        budget?.Decompose(anchored.Length, token);
-        if (Path.GetPathRoot(anchored) is not { Length: > 0 } root)
-            return Path.GetFullPath(anchored);
-
+        // Normalize the caller-supplied path first so top-level '..' semantics match FileStream and AtomicOutput,
+        // while keeping link-before-'..' evaluation inside symlink targets inside ResolveComponents.
+        var absolute = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(absolute)!;
         var totalHops = 0;
-        return ResolveComponents(root, anchored[root.Length..], new HashSet<string>(PathComparer), ref totalHops, budget, token);
+        return ResolveComponents(root, absolute[root.Length..], new HashSet<string>(PathComparer), ref totalHops, budget, token);
     }
 
     private static string ResolveComponents(string current, string relative, HashSet<string> activeLinks,
@@ -65,8 +61,13 @@ internal static class ConversionPathIdentity
             {
                 if (Path.IsPathRooted(target))
                 {
-                    var root = Path.GetPathRoot(target)!;
-                    current = ResolveComponents(root, target[root.Length..], activeLinks, ref totalHops, budget, token);
+                    var targetRoot = Path.GetPathRoot(target)!;
+                    var rootForRecursion = OperatingSystem.IsWindows()
+                        && targetRoot.Length == 1
+                        && (targetRoot[0] == Path.DirectorySeparatorChar || targetRoot[0] == Path.AltDirectorySeparatorChar)
+                        ? (Path.GetPathRoot(current) ?? targetRoot)
+                        : targetRoot;
+                    current = ResolveComponents(rootForRecursion, target[targetRoot.Length..], activeLinks, ref totalHops, budget, token);
                 }
                 else
                 {
