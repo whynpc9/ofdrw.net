@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Xml.Linq;
 using Ofdrw.Net.Signatures.Crypto;
+using Ofdrw.Net.Signatures.Signing;
 using Ofdrw.Net.Signatures.Verification;
 
 namespace Ofdrw.Net.Signatures.Tests;
@@ -148,6 +149,202 @@ public sealed class ReferencePathResolutionTests
         Assert.Equal(signatureXml, plugin.SignatureXml);
         Assert.Equal(signedValue, plugin.SignedValue);
         Assert.Equal(ContentPath, Assert.Single(Assert.Single(report.Signatures).References).ResolvedEntryName);
+    }
+
+    [Fact]
+    public async Task BackslashSignatureLocationWithConflictingEntryIsAmbiguous()
+    {
+        var plugin = new RecordingVerifier();
+        await using var package = Package(@"\Signs\.\Signature.xml", "/content.txt", "SignedValue.dat",
+            plugin.SignatureMethod, "Signs/./Signature.xml");
+        var report = await new OfdSignatureVerifier(new[] { plugin }).VerifyAsync(package);
+
+        var result = Assert.Single(report.Signatures);
+        Assert.Equal(OfdCryptographicVerificationStatus.Error, result.CryptographicStatus);
+        Assert.Contains("ambiguous", result.CryptographicMessage);
+        Assert.Null(plugin.PropertyInformation);
+    }
+
+    [Fact]
+    public async Task SignAsync_AllowsAppendingAfterRelativeParentBaseLocWhenListUnprotected()
+    {
+        var ns = (XNamespace)"http://www.ofdspec.org/2016";
+        var contentBytes = Encoding.UTF8.GetBytes("<ofd:Page xmlns:ofd=\"http://www.ofdspec.org/2016\"/>");
+        var checkValue = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(contentBytes));
+        var signature = new XElement(ns + "Signature",
+            new XElement(ns + "SignedInfo",
+                new XElement(ns + "SignatureMethod", "urn:ofdrw:plan032:test-sign"),
+                new XElement(ns + "References",
+                    new XAttribute("CheckMethod", OfdDigestAlgorithms.Sha256Oid),
+                    new XElement(ns + "Reference",
+                        new XAttribute("FileRef", "/Doc_0/Pages/Page_0/Content.xml"),
+                        new XElement(ns + "CheckValue", checkValue)))),
+            new XElement(ns + "SignedValue", "SignedValue.dat"));
+        var ofd = new XElement(ns + "OFD",
+            new XElement(ns + "DocBody",
+                new XElement(ns + "DocRoot", "Doc_0/Document.xml"),
+                new XElement(ns + "Signatures", "Signs/Signatures.xml")));
+        var doc = new XElement(ns + "Document",
+            new XElement(ns + "CommonData",
+                new XElement(ns + "PageArea",
+                    new XElement(ns + "PhysicalBox", "0 0 100 100"))),
+            new XElement(ns + "Pages",
+                new XElement(ns + "Page",
+                    new XAttribute("ID", "1"),
+                    new XAttribute("BaseLoc", "Pages/Page_0/Content.xml"))));
+        var signatures = new XElement(ns + "Signatures",
+            new XElement(ns + "Signature",
+                new XAttribute("ID", "1"),
+                new XAttribute("BaseLoc", "../Signs/Signature.xml")));
+
+        await using var input = new MemoryStream();
+        using (var zip = new ZipArchive(input, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            WriteEntry(zip, "OFD.xml", ofd.ToString());
+            WriteEntry(zip, "Doc_0/Document.xml", doc.ToString());
+            WriteEntry(zip, "Doc_0/Pages/Page_0/Content.xml", Encoding.UTF8.GetString(contentBytes));
+            WriteEntry(zip, "Signs/Signatures.xml", signatures.ToString());
+            WriteEntry(zip, "Signs/Signature.xml", "\uFEFF" + signature.ToString().ReplaceLineEndings("\r\n"));
+            WriteEntry(zip, "Signs/SignedValue.dat", "test signed value");
+        }
+        input.Position = 0;
+        await using var output = new MemoryStream();
+
+        var result = await new OfdSignatureService().SignWithResultAsync(
+            input, output, new TestSigningProvider(), new OfdSignatureOptions { CheckMethod = OfdDigestAlgorithms.Sha256Oid });
+
+        output.Position = 0;
+        var report = await new OfdSignatureVerifier(new[] { new RecordingVerifier() }).VerifyAsync(output);
+        Assert.Equal(2, report.Signatures.Count);
+        Assert.All(report.Signatures, s => Assert.True(s.ReferenceIntegrityValid));
+        Assert.Contains("/Signs/Signature.xml", result.ProtectedFiles);
+        Assert.Contains("/Signs/Signatures.xml", result.UnprotectedFiles);
+        Assert.Contains("/Signs/Sign_0/Signature.xml", result.UnprotectedFiles);
+    }
+
+    [Fact]
+    public async Task SignAsync_DoesNotTrimResourceFileReferenceWhenResolvingBaseLoc()
+    {
+        var ns = (XNamespace)"http://www.ofdspec.org/2016";
+        var ofd = new XElement(ns + "OFD",
+            new XElement(ns + "DocBody", new XElement(ns + "DocRoot", "Doc_0/Document.xml")));
+        var doc = new XElement(ns + "Document",
+            new XElement(ns + "CommonData",
+                new XElement(ns + "PublicRes", "Res/PublicRes.xml"),
+                new XElement(ns + "PageArea", new XElement(ns + "PhysicalBox", "0 0 100 100"))),
+            new XElement(ns + "Pages",
+                new XElement(ns + "Page", new XAttribute("ID", "1"), new XAttribute("BaseLoc", "Pages/Page_0/Content.xml"))));
+        var res = new XElement(ns + "Res",
+            new XAttribute("BaseLoc", "Fonts"),
+            new XElement(ns + "Fonts",
+                new XElement(ns + "Font",
+                    new XAttribute("ID", "1"),
+                    new XAttribute("FontName", "Demo"),
+                    new XElement(ns + "FontFile", " /Res/f.ttf"))));
+
+        // Package only contains normalized Fonts/Res/f.ttf, NOT the untrimmed Fonts/ /Res/f.ttf path that OfdReader resolves.
+        await using var missingLiteral = new MemoryStream();
+        using (var zip = new ZipArchive(missingLiteral, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            WriteEntry(zip, "OFD.xml", ofd.ToString());
+            WriteEntry(zip, "Doc_0/Document.xml", doc.ToString());
+            WriteEntry(zip, "Doc_0/Res/PublicRes.xml", res.ToString());
+            WriteEntry(zip, "Doc_0/Res/Fonts/Res/f.ttf", "decoy");
+            WriteEntry(zip, "Doc_0/Pages/Page_0/Content.xml", "<ofd:Page xmlns:ofd=\"http://www.ofdspec.org/2016\"/>");
+        }
+        missingLiteral.Position = 0;
+        await using var rejectedOutput = new MemoryStream();
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new OfdSignatureService().SignWithResultAsync(
+                missingLiteral, rejectedOutput, new TestSigningProvider(),
+                new OfdSignatureOptions { CheckMethod = OfdDigestAlgorithms.Sha256Oid }));
+
+        // When the literal untrimmed path exists, signing protects that exact entry.
+        await using var literalInput = new MemoryStream();
+        using (var zip = new ZipArchive(literalInput, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            WriteEntry(zip, "OFD.xml", ofd.ToString());
+            WriteEntry(zip, "Doc_0/Document.xml", doc.ToString());
+            WriteEntry(zip, "Doc_0/Res/PublicRes.xml", res.ToString());
+            WriteEntry(zip, "Doc_0/Res/Fonts/ /Res/f.ttf", "actual-font");
+            WriteEntry(zip, "Doc_0/Pages/Page_0/Content.xml", "<ofd:Page xmlns:ofd=\"http://www.ofdspec.org/2016\"/>");
+        }
+        literalInput.Position = 0;
+        await using var signedOutput = new MemoryStream();
+        var result = await new OfdSignatureService().SignWithResultAsync(
+            literalInput, signedOutput, new TestSigningProvider(),
+            new OfdSignatureOptions { CheckMethod = OfdDigestAlgorithms.Sha256Oid });
+        Assert.Contains("/Doc_0/Res/Fonts/ /Res/f.ttf", result.ProtectedFiles);
+    }
+
+    [Fact]
+    public async Task SignAsync_RejectsOverwritingListProtectedViaDotSegmentFileRef()
+    {
+        await using var input = Package("Signature.xml", "/./Signs/Signatures.xml", "SignedValue.dat");
+        await using var output = new MemoryStream();
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new OfdSignatureService().SignAsync(input, output, new TestSigningProvider()));
+        Assert.Contains("protects", error.Message);
+    }
+
+    [Fact]
+    public async Task SignAsync_RejectsAppendingWhenExistingSignatureHasUnsafeFileRef()
+    {
+        await using var input = Package("Signature.xml", "/../Signs/Signatures.xml", "SignedValue.dat");
+        await using var output = new MemoryStream();
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new OfdSignatureService().SignAsync(input, output, new TestSigningProvider()));
+    }
+
+    [Fact]
+    public void TryResolveLocation_PreservesLeadingWhitespaceLikeOfdReader()
+    {
+        var entries = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Doc_0/Res/ /Res/f.ttf",
+            "Doc_0/Res/f.ttf"
+        };
+
+        Assert.True(Ofdrw.Net.Signatures.Internal.OfdSignaturePackagePaths.TryResolveLocation(
+            "Doc_0/Res/Res.xml", " /Res/f.ttf", entries.Contains, out var literal, out var isAmbiguous));
+        Assert.False(isAmbiguous);
+        Assert.Equal("Doc_0/Res/ /Res/f.ttf", literal);
+    }
+
+    [Fact]
+    public void TryResolveRootFileRef_RejectsParentEscapeAndAmbiguousLiteralEntry()
+    {
+        var entries = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Signs/Signature.xml",
+            "Signs/./Signature.xml"
+        };
+
+        Assert.False(Ofdrw.Net.Signatures.Internal.OfdSignaturePackagePaths.TryResolveRootFileRef(
+            "/../Signs/Signature.xml", entries.Contains, out _, out var isUnsafe, out var isAmbiguous));
+        Assert.True(isUnsafe);
+        Assert.False(isAmbiguous);
+
+        Assert.False(Ofdrw.Net.Signatures.Internal.OfdSignaturePackagePaths.TryResolveRootFileRef(
+            @"\Signs\.\Signature.xml", entries.Contains, out _, out isUnsafe, out isAmbiguous));
+        Assert.False(isUnsafe);
+        Assert.True(isAmbiguous);
+    }
+
+    private sealed class TestSigningProvider : IOfdSignatureProvider
+    {
+        public string ProviderName => "Test";
+        public string Company => "Ofdrw.Net";
+        public string Version => "1.0";
+        public string SignatureType => "Sign";
+        public string SignatureMethod => "urn:ofdrw:plan032:test-sign";
+        public byte[]? SealData => null;
+
+        public Task<byte[]> SignAsync(byte[] signatureXml, string propertyInformation,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(OfdDigestAlgorithms.Compute(OfdDigestAlgorithms.Sha256Oid, signatureXml));
     }
 
     private static byte[] ReadEntry(ZipArchive zip, string path)

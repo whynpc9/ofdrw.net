@@ -1,7 +1,7 @@
 using System.Collections;
 using System.IO.Compression;
-using System.Reflection;
 using Ofdrw.Net.Core.Models;
+using Ofdrw.Net.Packaging;
 using Ofdrw.Net.Reader.Readers;
 
 namespace Ofdrw.Net.Packaging.Tests;
@@ -9,22 +9,21 @@ namespace Ofdrw.Net.Packaging.Tests;
 public sealed class ContinuousTextWriteThroughTests
 {
     [Fact]
-    public async Task ActualArchiveMatchesPreparedRouteAndWrittenOwnerRetainsFreshChecks()
+    public async Task ActualArchiveMatchesPreparedRouteAndPreparedOwnerRetainsFreshChecks()
     {
         var source = await Source(64 * 1024); var original = Text(source).SourceXml;
         using var context = new OfdControlledEditContext(new()); var guard = context.CaptureSource(source);
         using var batch = Batch(source, guard, context); using var output = new ProbeStream();
-        using var written = await OfdPackageWriter.WriteContinuousTextEditAsync(source, guard, context, batch, output);
+        using var prepared = OfdPackageWriter.PrepareContinuousTextEdit(source, guard, context, batch);
+        _ = await prepared.WriteAsync(output);
         Assert.False(output.Disposed); var before = context.Material.ValidationWorkBytes;
-        written.AssertSourceAndCandidateUnchanged(); Assert.True(context.Material.ValidationWorkBytes > before + 128 * 1024);
+        prepared.AssertSourceAndCandidateUnchanged(); Assert.True(context.Material.ValidationWorkBytes > before + 128 * 1024);
         output.Position = 0; var actual = await new OfdReader().ReadControlledAsync(output, new(), context);
         Assert.Equal("ABCDE", Text(actual).Text); Assert.Equal(original, Text(source).SourceXml);
         using var other = new OfdControlledEditContext(new()); var otherGuard = other.CaptureSource(source);
         using var otherBatch = Batch(source, otherGuard, other);
-        using var prepared = OfdPackageWriter.PrepareContinuousTextEdit(source, otherGuard, other, otherBatch);
-        using var expected = new MemoryStream(); await prepared.WriteAsync(expected); EqualEntries(expected, output);
-        Assert.Empty(typeof(OfdPackageWriter.WrittenTextEdit).GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
-        Assert.DoesNotContain(typeof(OfdPackageWriter.WrittenTextEdit).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic), m => m.Name.Contains("Write"));
+        using var otherPrepared = OfdPackageWriter.PrepareContinuousTextEdit(source, otherGuard, other, otherBatch);
+        using var expected = new MemoryStream(); await otherPrepared.WriteAsync(expected); EqualEntries(expected, output);
     }
 
     [Fact]
@@ -33,7 +32,7 @@ public sealed class ContinuousTextWriteThroughTests
         var source = await Source(); using var context = new OfdControlledEditContext(new()); var guard = context.CaptureSource(source);
         using var batch = Batch(source, guard, context); source.PreservedEntries["opaque.bin"][0]++;
         using var output = new ProbeStream();
-        await Assert.ThrowsAsync<InvalidDataException>(() => OfdPackageWriter.WriteContinuousTextEditAsync(source, guard, context, batch, output));
+        Assert.Throws<InvalidDataException>(() => OfdPackageWriter.PrepareContinuousTextEdit(source, guard, context, batch));
         Assert.Equal(0, output.PropertyCalls); Assert.Equal(0, output.WriteCalls); AssertTerminal(context);
     }
 
@@ -44,23 +43,24 @@ public sealed class ContinuousTextWriteThroughTests
         using var batch = Batch(source, guard, context);
         context.Material.ChargeCopy(512L * 1024 * 1024 - context.Material.CloneCopyBytes - 1023, default);
         using var output = new ProbeStream();
-        await Assert.ThrowsAsync<InvalidDataException>(() => OfdPackageWriter.WriteContinuousTextEditAsync(source, guard, context, batch, output));
+        Assert.Throws<InvalidDataException>(() => OfdPackageWriter.PrepareContinuousTextEdit(source, guard, context, batch));
         Assert.Equal(0, context.Material.OwnedPayloadAllocations); Assert.Equal(0, output.PropertyCalls); AssertTerminal(context);
     }
 
     [Theory]
     [InlineData(0)] [InlineData(1)] [InlineData(2)]
-    public async Task PropertyWriteAndZipDisposeMutationsNeverReturnWrittenAuthority(int stage)
+    public async Task PropertyWriteAndZipDisposeMutationsFailTerminally(int stage)
     {
         var source = await Source(); using var context = new OfdControlledEditContext(new()); var guard = context.CaptureSource(source);
         using var batch = Batch(source, guard, context); using var output = new ProbeStream();
+        using var prepared = OfdPackageWriter.PrepareContinuousTextEdit(source, guard, context, batch);
         Action mutate = () => source.PreservedEntries["opaque.bin"][0]++;
         if (stage == 0) output.OnFirstProperty = mutate;
         else if (stage == 1) output.OnFirstWrite = mutate;
         else output.OnCentralDirectory = mutate;
-        OfdPackageWriter.WrittenTextEdit? written = null;
-        await Assert.ThrowsAsync<InvalidDataException>(async () => written = await OfdPackageWriter.WriteContinuousTextEditAsync(source, guard, context, batch, output));
-        Assert.Null(written); Assert.True(output.WriteCalls > 0);
+        await Assert.ThrowsAsync<InvalidDataException>(() => prepared.WriteAsync(output));
+        Assert.Throws<InvalidOperationException>(() => prepared.AssertSourceAndCandidateUnchanged());
+        Assert.True(output.WriteCalls > 0);
         Assert.True(stage != 2 || output.CentralDirectorySeen); Assert.False(output.Disposed); AssertTerminal(context);
     }
 
@@ -69,12 +69,13 @@ public sealed class ContinuousTextWriteThroughTests
     {
         var source = await Source(); using var context = new OfdControlledEditContext(new()); var guard = context.CaptureSource(source);
         using var batch = Batch(source, guard, context); using var output = new ProbeStream();
+        using var prepared = OfdPackageWriter.PrepareContinuousTextEdit(source, guard, context, batch);
         var primary = new NoDataIOException("write-primary"); var secondary = new IOException("cleanup-secondary");
         output.AsyncFailure = primary;
         output.OnCentralDirectory = () => { AssertTerminal(context); throw secondary; };
-        var observed = await Assert.ThrowsAsync<NoDataIOException>(() => OfdPackageWriter.WriteContinuousTextEditAsync(source, guard, context, batch, output));
+        var observed = await Assert.ThrowsAsync<NoDataIOException>(() => prepared.WriteAsync(output));
         Assert.Same(primary, observed); Assert.Equal(0, primary.DataReads);
-        Assert.True(output.CentralDirectorySeen); AssertTerminal(context); Assert.False(output.Disposed);
+        Assert.False(output.CentralDirectorySeen); AssertTerminal(context); Assert.False(output.Disposed);
     }
 
     [Fact]
@@ -82,9 +83,10 @@ public sealed class ContinuousTextWriteThroughTests
     {
         var source = await Source(); using var context = new OfdControlledEditContext(new()); var guard = context.CaptureSource(source);
         using var batch = Batch(source, guard, context); using var output = new ProbeStream();
+        using var prepared = OfdPackageWriter.PrepareContinuousTextEdit(source, guard, context, batch);
         var primary = new NoDataIOException("zip-dispose-primary"); var attempts = 0;
         output.OnCentralDirectory = () => { attempts++; throw primary; };
-        var observed = await Assert.ThrowsAsync<NoDataIOException>(() => OfdPackageWriter.WriteContinuousTextEditAsync(source, guard, context, batch, output));
+        var observed = await Assert.ThrowsAsync<NoDataIOException>(() => prepared.WriteAsync(output));
         Assert.Same(primary, observed); Assert.Equal(1, attempts); Assert.Equal(0, primary.DataReads); AssertTerminal(context);
     }
 
@@ -93,18 +95,20 @@ public sealed class ContinuousTextWriteThroughTests
     {
         var source = await Source(); using var context = new OfdControlledEditContext(new()); var guard = context.CaptureSource(source);
         using var batch = Batch(source, guard, context); using var output = new ProbeStream();
+        using var prepared = OfdPackageWriter.PrepareContinuousTextEdit(source, guard, context, batch);
         var primary = new NoDataIOException("property-primary"); output.OnFirstProperty = () => throw primary;
-        var observed = await Assert.ThrowsAsync<NoDataIOException>(() => OfdPackageWriter.WriteContinuousTextEditAsync(source, guard, context, batch, output));
+        var observed = await Assert.ThrowsAsync<NoDataIOException>(() => prepared.WriteAsync(output));
         Assert.Same(primary, observed); Assert.Equal(0, output.WriteCalls); Assert.False(output.Disposed); AssertTerminal(context);
     }
 
     [Fact]
-    public async Task AsyncSuspensionPublishesNoOwnerAndCompletionMutationIsChecked()
+    public async Task AsyncSuspensionCompletionMutationIsChecked()
     {
         var source = await Source(); using var context = new OfdControlledEditContext(new()); var guard = context.CaptureSource(source);
         using var batch = Batch(source, guard, context); using var output = new ProbeStream();
+        using var prepared = OfdPackageWriter.PrepareContinuousTextEdit(source, guard, context, batch);
         output.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var pending = OfdPackageWriter.WriteContinuousTextEditAsync(source, guard, context, batch, output);
+        var pending = prepared.WriteAsync(output);
         await output.AsyncEntered.Task.WaitAsync(TimeSpan.FromSeconds(10)); Assert.False(pending.IsCompleted);
         source.Options.Metadata.Title = "changed-during-await"; output.Gate.SetResult();
         await Assert.ThrowsAsync<InvalidDataException>(() => pending); AssertTerminal(context);
@@ -115,18 +119,20 @@ public sealed class ContinuousTextWriteThroughTests
     {
         var source = await Source(); using var context = new OfdControlledEditContext(new()); var guard = context.CaptureSource(source);
         using var batch = Batch(source, guard, context); using var output = new ProbeStream(); using var cancellation = new CancellationTokenSource();
+        using var prepared = OfdPackageWriter.PrepareContinuousTextEdit(source, guard, context, batch);
         output.OnAsync = () => cancellation.Cancel();
         output.OnCentralDirectory = () => AssertTerminal(context);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => OfdPackageWriter.WriteContinuousTextEditAsync(source, guard, context, batch, output, cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => prepared.WriteAsync(output, cancellation.Token));
         AssertTerminal(context); Assert.False(output.Disposed);
     }
 
     [Fact]
-    public async Task WriterCannotIssueAuthorityAfterCallbackFailsItsContext()
+    public async Task WriterCannotSucceedAfterCallbackFailsItsContext()
     {
         var source = await Source(); using var context = new OfdControlledEditContext(new()); var guard = context.CaptureSource(source);
         using var batch = Batch(source, guard, context); using var output = new ProbeStream { OnFirstWrite = context.Fail };
-        await Assert.ThrowsAsync<InvalidOperationException>(() => OfdPackageWriter.WriteContinuousTextEditAsync(source, guard, context, batch, output));
+        using var prepared = OfdPackageWriter.PrepareContinuousTextEdit(source, guard, context, batch);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => prepared.WriteAsync(output));
         AssertTerminal(context);
     }
 
@@ -140,21 +146,22 @@ public sealed class ContinuousTextWriteThroughTests
             error == 2 ? [new(Text(source), Slots()), new(Text(source), Slots())] : [new(Text(source), Slots())]);
         if (error == 1) batch.Dispose();
         using var output = new ProbeStream();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => OfdPackageWriter.WriteContinuousTextEditAsync(source, guard, context, batch, output));
+        Assert.Throws<InvalidOperationException>(() => OfdPackageWriter.PrepareContinuousTextEdit(source, guard, context, batch));
         Assert.Equal(0, output.PropertyCalls); Assert.Equal("ABCA", Text(source).Text); AssertTerminal(context);
     }
 
     [Fact]
-    public async Task WrittenHelperRehashesEveryTimeAndCannotReviveAfterMismatchOrDispose()
+    public async Task PreparedHelperRehashesEveryTimeAndCannotReviveAfterMismatchOrDispose()
     {
         var source = await Source(64 * 1024); using var context = new OfdControlledEditContext(new()); var guard = context.CaptureSource(source);
         using var batch = Batch(source, guard, context); using var output = new ProbeStream();
-        using var written = await OfdPackageWriter.WriteContinuousTextEditAsync(source, guard, context, batch, output);
-        for (var i = 0; i < 2; i++) { var before = context.Material.ValidationWorkBytes; written.AssertSourceAndCandidateUnchanged(); Assert.True(context.Material.ValidationWorkBytes > before + 128 * 1024); }
+        using var prepared = OfdPackageWriter.PrepareContinuousTextEdit(source, guard, context, batch);
+        _ = await prepared.WriteAsync(output);
+        for (var i = 0; i < 2; i++) { var before = context.Material.ValidationWorkBytes; prepared.AssertSourceAndCandidateUnchanged(); Assert.True(context.Material.ValidationWorkBytes > before + 128 * 1024); }
         source.PreservedEntries["opaque.bin"][0]++;
-        Assert.Throws<InvalidDataException>(() => written.AssertSourceAndCandidateUnchanged()); AssertTerminal(context);
-        Assert.Throws<InvalidOperationException>(() => written.AssertSourceAndCandidateUnchanged()); written.Dispose();
-        Assert.Throws<InvalidOperationException>(() => written.AssertSourceAndCandidateUnchanged());
+        Assert.Throws<InvalidDataException>(() => prepared.AssertSourceAndCandidateUnchanged()); AssertTerminal(context);
+        Assert.Throws<InvalidOperationException>(() => prepared.AssertSourceAndCandidateUnchanged()); prepared.Dispose();
+        Assert.Throws<InvalidOperationException>(() => prepared.AssertSourceAndCandidateUnchanged());
     }
 
     [Fact]
@@ -162,24 +169,25 @@ public sealed class ContinuousTextWriteThroughTests
     {
         var source = await Source(8 * 1024 * 1024); using var context = new OfdControlledEditContext(new()); var guard = context.CaptureSource(source);
         using var batch = Batch(source, guard, context); using var output = new ProbeStream();
-        var written = await OfdPackageWriter.WriteContinuousTextEditAsync(source, guard, context, batch, output);
+        var prepared = OfdPackageWriter.PrepareContinuousTextEdit(source, guard, context, batch);
+        _ = await prepared.WriteAsync(output);
         using var barrier = new Barrier(3); var before = context.Material.ValidationWorkBytes;
         var validation = Task.Run(() =>
         {
             barrier.SignalAndWait();
-            try { written.AssertSourceAndCandidateUnchanged(); return true; }
+            try { prepared.AssertSourceAndCandidateUnchanged(); return true; }
             catch (InvalidOperationException) { return false; }
         });
         var disposal = Task.Run(() =>
         {
             barrier.SignalAndWait();
-            try { written.Dispose(); return true; }
+            try { prepared.Dispose(); return true; }
             catch (InvalidOperationException) { return false; }
         });
         barrier.SignalAndWait(); await Task.WhenAll(validation, disposal);
         Assert.True(validation.Result || disposal.Result);
         if (validation.Result) Assert.True(context.Material.ValidationWorkBytes > before + 16 * 1024 * 1024);
-        written.Dispose(); Assert.Throws<InvalidOperationException>(() => written.AssertSourceAndCandidateUnchanged());
+        prepared.Dispose(); Assert.Throws<InvalidOperationException>(() => prepared.AssertSourceAndCandidateUnchanged());
     }
 
     private static OfdRetainedTextEditBatch Batch(OfdDocumentPackage source, OfdSerializedGuard guard, OfdControlledEditContext context)

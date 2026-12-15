@@ -128,7 +128,7 @@ public sealed partial class OfdPackageLoader
         return normalized.TrimStart('/');
     }
 
-    private static void ValidateOptions(OfdPackageLoadOptions options)
+    internal static void ValidateOptions(OfdPackageLoadOptions options)
     {
         if (options.DocumentIndex < 0 || options.MaxInputBytes <= 0 || options.MaxEntryCount <= 0 || options.MaxPageCount <= 0 ||
             options.MaxAnnotationObjectCount <= 0 || options.MaxAnnotationXmlBytes <= 0 ||

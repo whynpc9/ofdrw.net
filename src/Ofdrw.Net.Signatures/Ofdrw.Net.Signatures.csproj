@@ -7,4 +7,7 @@
   <ItemGroup>
     <ProjectReference Include="../Ofdrw.Net.Packaging/Ofdrw.Net.Packaging.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ofdrw.Net.Signatures.Tests" />
+  </ItemGroup>
 </Project>

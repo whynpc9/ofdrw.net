@@ -61,11 +61,6 @@ internal static partial class Cli
     }
 
     private static double PlainTextNumber(string value, string option, bool allowZero = false)
-    {
-        if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ||
-            !double.IsFinite(number) || (allowZero ? number < 0 : number <= 0))
-            throw new ArgumentException($"{option} requires a finite {(allowZero ? "nonnegative" : "positive")} number.");
-        return number;
-    }
+        => CliOptionCursor.ParsePositiveDouble(value, option, allowZero);
 
 }

@@ -51,41 +51,26 @@ public sealed class ArchivalPreflightChecker
         finally { if (input.CanSeek) input.Position = 0; }
     }
 
-    private sealed class BudgetExceededException : Exception { }
-
-    // ZipArchive may wrap an underlying IOException as InvalidDataException. Preserve the caller's ordinary I/O failure.
-    private sealed class ReadOnlyBorrow : Stream
+    internal async Task<ArchivalPreflightReport> CheckSnapshotAsync(PreflightPackageSnapshot packageSnapshot,
+        ArchivalPreflightOptions snapshotOptions, CancellationToken cancellationToken = default)
     {
-        private readonly Stream source;
-        internal ReadOnlyBorrow(Stream source) { this.source = source; }
-        internal ExceptionDispatchInfo? Failure { get; private set; }
-        private T Io<T>(Func<T> action)
+        cancellationToken.ThrowIfCancellationRequested();
+        var run = new Inspection(snapshotOptions, cancellationToken);
+        var loaded = await packageSnapshot.LoadArchiveAsync(snapshotOptions.LoadOptions, cancellationToken).ConfigureAwait(false);
+        if (!loaded.Succeeded)
         {
-            try { return action(); }
-            catch (IOException ex) { Failure = ExceptionDispatchInfo.Capture(ex); throw; }
+            run.Interrupt("InputRejected");
         }
-        public override bool CanRead => source.CanRead;
-        public override bool CanSeek => source.CanSeek;
-        public override bool CanWrite => false;
-        public override long Length => Io(() => source.Length);
-        public override long Position { get => Io(() => source.Position); set => Io(() => { source.Position = value; return 0; }); }
-        public override int Read(byte[] buffer, int offset, int count) => Io(() => source.Read(buffer, offset, count));
-        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        else
         {
-            try { return await source.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false); }
-            catch (IOException ex) { Failure = ExceptionDispatchInfo.Capture(ex); throw; }
+            try { run.Inspect(loaded.Archive!); }
+            catch (InvalidDataException) { run.Interrupt("InputRejected"); }
+            catch (BudgetExceededException) { run.Interrupt("InspectionBudgetExceeded"); }
         }
-        public override long Seek(long offset, SeekOrigin origin)
-        {
-            // ZIP probing a too-short input is malformed data, rather than an underlying transport failure.
-            var start = origin == SeekOrigin.Begin ? 0 : origin == SeekOrigin.Current ? Position : Length;
-            if (offset < -start) throw new InvalidDataException("ZIP seek precedes input.");
-            return Io(() => source.Seek(offset, origin));
-        }
-        public override void Flush() => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        return run.Finish();
     }
+
+    private sealed class BudgetExceededException : Exception { }
 
     private sealed class Inspection
     {

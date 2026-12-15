@@ -36,8 +36,7 @@ internal static partial class Cli
                 continue;
             }
             if (values.ContainsKey(arg)) throw new ArgumentException($"Duplicate option: {arg}");
-            if (index + 1 >= args.Length) throw new ArgumentException($"{arg} requires a value.");
-            values[arg] = args[++index];
+            values[arg] = CliOptionCursor.RequireValue(args, ref index, arg);
         }
 
         var expectedPositionals = subcommand == "remove" ? 2 : 1;
@@ -132,6 +131,6 @@ internal static partial class Cli
                 ["externalPath"] = attachment.ExternalPath
             });
         var document = new JsonObject { ["schema"] = AttachmentsSchema, ["attachments"] = items };
-        Console.Out.Write(document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine);
+        Console.Out.Write(document.ToJsonString(CliJson.PlainIndented) + Environment.NewLine);
     }
 }

@@ -41,9 +41,10 @@ internal sealed partial class OfdOwnedEditCandidate : IDisposable
         catch { context.Fail(); candidate.Dispose(); throw; }
     }
 
-    // Sole production consumer: Packaging.PrepareContinuousTextEdit, on the
-    // same synchronous stack. Never return this intermediate candidate/guard
-    // through a caller result, callback or await; there is no reusable stamp.
+    // Active production consumers: Packaging.PrepareContinuousTextEdit and
+    // OfdOwnedSaveAuthority.ClonePatchAndClaim, on the same synchronous stack.
+    // Never return this intermediate candidate/guard through a caller result,
+    // callback or await; there is no reusable stamp.
     internal static OfdOwnedEditCandidate ClonePatchAndClaim(OfdDocumentPackage source,
         OfdSerializedGuard guard, OfdControlledEditContext context, OfdRetainedTextEditBatch edits,
         CancellationToken token, out OfdSerializedGuard candidateGuard)

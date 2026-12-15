@@ -8,8 +8,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 using System.Xml.Linq;
+using Ofdrw.Net.Core.IO;
 using Ofdrw.Net.Packaging.Archive;
 using Ofdrw.Net.Signatures.Crypto;
+using Ofdrw.Net.Signatures.Internal;
 using Ofdrw.Net.Core.Models;
 
 namespace Ofdrw.Net.Signatures.Signing;
@@ -70,7 +72,7 @@ public sealed partial class OfdSignatureService
             throw new InvalidDataException("OFD.xml is missing.");
         }
 
-        var ofd = ParseXml(ofdBytes, "OFD.xml");
+        var ofd = OfdSignatureXml.ParseOrThrow(ofdBytes, "Could not parse OFD.xml.", LoadOptions.PreserveWhitespace, cancellationToken);
         ValidateExtensions(options, ofd);
         var documentBody = ofd
             .Descendants()
@@ -91,8 +93,10 @@ public sealed partial class OfdSignatureService
                 throw new InvalidDataException("OFD.xml has no DocRoot.");
             }
 
+            var resolvedDocRoot = OfdSignaturePackagePaths.ResolveLocationOrThrow(
+                "OFD.xml", documentRoot, entries.ContainsKey, "OFD.xml DocRoot path is unsafe or ambiguous.");
             signaturesPath =
-                GetDirectory(NormalizePath(documentRoot!)) + "Signs/Signatures.xml";
+                OfdSignaturePackagePaths.GetDirectoryPrefix(resolvedDocRoot) + "Signs/Signatures.xml";
             signaturesElement = new XElement(
                 documentBody.Name.Namespace + "Signatures",
                 "/" + signaturesPath);
@@ -101,14 +105,18 @@ public sealed partial class OfdSignatureService
         }
         else
         {
-            signaturesPath = NormalizePath(signaturesElement.Value);
+            signaturesPath = OfdSignaturePackagePaths.ResolveLocationOrThrow(
+                "OFD.xml", signaturesElement.Value, entries.ContainsKey,
+                "OFD.xml Signatures path is unsafe or ambiguous.");
         }
 
         XDocument signatures;
         if (entries.TryGetValue(signaturesPath, out var existingSignaturesBytes))
         {
-            signatures = ParseXml(existingSignaturesBytes, signaturesPath);
-            EnsureListCanBeUpdated(entries, signatures, signaturesPath);
+            signatures = OfdSignatureXml.ParseOrThrow(
+                existingSignaturesBytes, $"Could not parse {signaturesPath}.",
+                LoadOptions.PreserveWhitespace, cancellationToken);
+            EnsureListCanBeUpdated(entries, signatures, signaturesPath, cancellationToken);
         }
         else
         {
@@ -128,7 +136,7 @@ public sealed partial class OfdSignatureService
             .Where(element => element.Name.LocalName == "Signature")
             .ToList();
         var nextId = NextNumericId(signatureRecords);
-        var signaturesDirectory = GetDirectory(signaturesPath);
+        var signaturesDirectory = OfdSignaturePackagePaths.GetDirectoryPrefix(signaturesPath);
         var signDirectory = NextSignDirectory(
             entries.Keys,
             signaturesDirectory);
@@ -149,7 +157,7 @@ public sealed partial class OfdSignatureService
                 item.Attribute("ID")?.Value, relativeId, StringComparison.Ordinal)).ToArray();
             if (string.IsNullOrWhiteSpace(relativeId) || matchingBases.Length != 1)
                 throw new InvalidDataException("Relative must identify exactly one existing signature in this list.");
-            EnsureRelativeBaseExists(entries, matchingBases[0], signaturesPath);
+            EnsureRelativeBaseExists(entries, matchingBases[0], signaturesPath, cancellationToken);
             record.SetAttributeValue("Relative", relativeId);
         }
         listRoot.Add(record);
@@ -313,24 +321,26 @@ public sealed partial class OfdSignatureService
     }
 
     private static void EnsureRelativeBaseExists(
-        IReadOnlyDictionary<string, byte[]> entries, XElement record, string signaturesPath)
+        IReadOnlyDictionary<string, byte[]> entries, XElement record, string signaturesPath,
+        CancellationToken cancellationToken)
     {
         var baseLocation = record.Attribute("BaseLoc")?.Value;
         if (string.IsNullOrWhiteSpace(baseLocation))
             throw new InvalidDataException("Relative base has no Signature.xml location.");
-        var basePath = baseLocation!.StartsWith("/", StringComparison.Ordinal)
-            ? NormalizePath(baseLocation)
-            : GetDirectory(signaturesPath) + NormalizePath(baseLocation);
+        var basePath = OfdSignaturePackagePaths.ResolveLocationOrThrow(
+            signaturesPath, baseLocation, entries.ContainsKey,
+            "Relative base Signature.xml path is unsafe or ambiguous.");
         if (!entries.TryGetValue(basePath, out var bytes) || bytes.Length == 0)
             throw new InvalidDataException("Relative base Signature.xml is missing.");
-        var baseSignature = ParseXml(bytes, basePath);
+        var baseSignature = OfdSignatureXml.ParseOrThrow(
+            bytes, $"Could not parse {basePath}.", LoadOptions.PreserveWhitespace, cancellationToken);
         var valueLocation = baseSignature.Descendants()
             .FirstOrDefault(element => element.Name.LocalName == "SignedValue")?.Value;
         if (string.IsNullOrWhiteSpace(valueLocation))
             throw new InvalidDataException("Relative base has no SignedValue location.");
-        var valuePath = valueLocation!.StartsWith("/", StringComparison.Ordinal)
-            ? NormalizePath(valueLocation)
-            : GetDirectory(basePath) + NormalizePath(valueLocation);
+        var valuePath = OfdSignaturePackagePaths.ResolveLocationOrThrow(
+            basePath, valueLocation, entries.ContainsKey,
+            "Relative base SignedValue path is unsafe or ambiguous.");
         if (!entries.TryGetValue(valuePath, out var value) || value.Length == 0)
             throw new InvalidDataException("Relative base SignedValue is missing.");
     }
@@ -338,7 +348,8 @@ public sealed partial class OfdSignatureService
     private static void EnsureListCanBeUpdated(
         IReadOnlyDictionary<string, byte[]> entries,
         XDocument signatures,
-        string signaturesPath)
+        string signaturesPath,
+        CancellationToken cancellationToken)
     {
         foreach (var record in signatures
             .Descendants()
@@ -350,24 +361,35 @@ public sealed partial class OfdSignatureService
                 continue;
             }
 
-            var signaturePath = baseLocation!.StartsWith("/", StringComparison.Ordinal)
-                ? NormalizePath(baseLocation)
-                : GetDirectory(signaturesPath) + NormalizePath(baseLocation);
+            var signaturePath = OfdSignaturePackagePaths.ResolveLocationOrThrow(
+                signaturesPath, baseLocation, entries.ContainsKey,
+                "Existing signature BaseLoc path is unsafe or ambiguous.");
             if (!entries.TryGetValue(signaturePath, out var signatureBytes))
             {
                 continue;
             }
 
-            var signature = ParseXml(signatureBytes, signaturePath);
+            var signature = OfdSignatureXml.ParseOrThrow(
+                signatureBytes, $"Could not parse {signaturePath}.", LoadOptions.PreserveWhitespace, cancellationToken);
             var protectsList = signature
                 .Descendants()
                 .Where(element => element.Name.LocalName == "Reference")
-                .Select(element => NormalizePath(
-                    element.Attribute("FileRef")?.Value ?? string.Empty))
-                .Any(path => string.Equals(
-                    path,
-                    signaturesPath,
-                    StringComparison.OrdinalIgnoreCase));
+                .Any(element =>
+                {
+                    var fileRef = element.Attribute("FileRef")?.Value;
+                    if (!OfdSignaturePackagePaths.TryResolveRootFileRef(
+                            fileRef, entries.ContainsKey, out var resolvedRef, out var isUnsafe, out var isAmbiguous) ||
+                        isUnsafe || isAmbiguous)
+                    {
+                        throw new InvalidDataException(
+                            $"Cannot append signature when existing signature /{signaturePath} has an unsafe or ambiguous FileRef.");
+                    }
+
+                    return string.Equals(
+                        resolvedRef,
+                        signaturesPath,
+                        StringComparison.OrdinalIgnoreCase);
+                });
             if (protectsList)
             {
                 throw new InvalidOperationException(
@@ -403,7 +425,7 @@ public sealed partial class OfdSignatureService
             index++;
         }
 
-        // GetDirectory already includes the separator for a non-root list.
+        // signaturesDirectory already includes the trailing slash when non-empty.
         return signaturesDirectory + "Sign_" + index;
     }
 
@@ -435,22 +457,6 @@ public sealed partial class OfdSignatureService
         }
     }
 
-    private static XDocument ParseXml(byte[] bytes, string path)
-    {
-        try
-        {
-            return OfdXmlEnvelope.ParseDocument(
-                Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'),
-                LoadOptions.PreserveWhitespace);
-        }
-        catch (Exception exception)
-        {
-            throw new InvalidDataException(
-                $"Could not parse {path}.",
-                exception);
-        }
-    }
-
     private static byte[] SerializeXml(XDocument document)
     {
         using var stream = new MemoryStream();
@@ -467,23 +473,5 @@ public sealed partial class OfdSignatureService
         }
 
         return stream.ToArray();
-    }
-
-    private static string GetDirectory(string path)
-    {
-        var normalized = NormalizePath(path);
-        var index = normalized.LastIndexOf('/');
-        return index < 0 ? string.Empty : normalized.Substring(0, index + 1);
-    }
-
-    private static string NormalizePath(string path)
-    {
-        var normalized = path.Replace('\\', '/').TrimStart('/');
-        if (normalized.Split('/').Any(segment => segment == ".."))
-        {
-            throw new InvalidDataException($"Unsafe OFD path: {path}");
-        }
-
-        return normalized;
     }
 }

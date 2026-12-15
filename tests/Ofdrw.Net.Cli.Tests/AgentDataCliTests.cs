@@ -111,31 +111,6 @@ public sealed class AgentDataCliTests : IDisposable
     }
 
     [Fact]
-    public void TextByObject_LeavesDifferingTextsUnderOneIdOnAPageUnresolved()
-    {
-        var map = global::Cli.TextByObject(new (int, string?, string)[]
-        {
-            (0, "1", "Body"), (0, "1", "Template"), (0, "2", "Seal"), (0, "2", "Seal"), (1, "1", "Other page"), (0, null, "No ID")
-        });
-
-        Assert.Null(map[(0, "1")]);
-        Assert.Equal("Seal", map[(0, "2")]);
-        Assert.Equal("Other page", map[(1, "1")]);
-        Assert.Equal(3, map.Count);
-    }
-
-    [Fact]
-    public void TagPath_NumbersRepeatedSiblingsFromOneSharedCache()
-    {
-        var root = XElement.Parse("<Record><Item><ObjectRef>1</ObjectRef></Item><Note/><Item><ObjectRef>2</ObjectRef></Item>" +
-            "<Item><Sub><ObjectRef>3</ObjectRef></Sub></Item><Single><ObjectRef>4</ObjectRef></Single></Record>");
-        var segments = new Dictionary<XElement, string>();
-
-        Assert.Equal(new[] { "Record/Item[1]/ObjectRef", "Record/Item[2]/ObjectRef", "Record/Item[3]/Sub/ObjectRef", "Record/Single/ObjectRef" },
-            root.Descendants("ObjectRef").Select(reference => global::Cli.TagPath(reference, segments)));
-    }
-
-    [Fact]
     public async Task ExtractTextJson_CarriesObjectIdsMatchingThePage()
     {
         var path = await MedicalRecord();

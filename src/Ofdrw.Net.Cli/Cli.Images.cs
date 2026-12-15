@@ -84,21 +84,9 @@ internal static partial class Cli
     }
 
     private static double ImageNumber(string value, string option)
-    {
-        if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ||
-            !double.IsFinite(number) || number <= 0) throw new ArgumentException($"{option} requires a finite positive number.");
-        return number;
-    }
+        => CliOptionCursor.ParsePositiveDouble(value, option);
     private static long ImageBytes(string value, string option)
-    {
-        if (!long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number <= 0)
-            throw new ArgumentException($"{option} requires a positive integer.");
-        return number;
-    }
+        => CliOptionCursor.ParsePositiveLong(value, option);
     private static int ImageCount(string value, string option)
-    {
-        var number = ImageBytes(value, option);
-        if (number > int.MaxValue) throw new ArgumentException($"{option} exceeds the integer limit.");
-        return (int)number;
-    }
+        => CliOptionCursor.ParsePositiveInt(value, option);
 }

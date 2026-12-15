@@ -64,26 +64,5 @@ internal sealed class TextReplacementArguments
     }
 
     internal static IReadOnlyList<int> ParsePages(string value)
-    {
-        if (value.Length == 0 || value.Length > 32 * MaxSelectedPages) throw new ArgumentException("Invalid replacement page selection.");
-        var positions = new List<int>(); var seen = new HashSet<int>();
-        foreach (var part in value.Split(','))
-        {
-            var range = part.Split('-');
-            if (range.Length is < 1 or > 2 || !int.TryParse(range[0], NumberStyles.None, CultureInfo.InvariantCulture, out var first) || first <= 0)
-                throw new ArgumentException("Page numbers must be positive 1-based integers.");
-            var last = first;
-            if (range.Length == 2 && (!int.TryParse(range[1], NumberStyles.None, CultureInfo.InvariantCulture, out last) || last < first))
-                throw new ArgumentException("Invalid replacement page range.");
-            var count = (long)last - first + 1;
-            if (count > MaxSelectedPages - positions.Count) throw new ArgumentException("Replacement selected-page capacity exceeded.");
-            for (var offset = 0; offset < count; offset++)
-            {
-                var index = first - 1 + offset;
-                if (!seen.Add(index)) throw new ArgumentException("Replacement page positions must be distinct.");
-                positions.Add(index);
-            }
-        }
-        return Array.AsReadOnly(positions.ToArray());
-    }
+        => CliPageSelection.ParseDistinctPages(value, MaxSelectedPages);
 }

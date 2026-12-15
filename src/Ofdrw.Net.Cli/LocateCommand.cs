@@ -36,8 +36,7 @@ internal static partial class Cli
             if (arg is not ("--find" or "--trusted-font" or "--pages" or "--document"))
                 throw new ArgumentException("Unknown locate option: " + arg);
             if (arg != "--trusted-font" && !seen.Add(arg)) throw new ArgumentException("Duplicate locate option: " + arg);
-            if (index + 1 >= args.Length) throw new ArgumentException(arg + " requires a value.");
-            var value = args[++index];
+            var value = CliOptionCursor.RequireValue(args, ref index, arg);
             switch (arg)
             {
                 case "--find": keyword = value; break;
@@ -108,6 +107,6 @@ internal static partial class Cli
         {
             ["schema"] = LocateSchema, ["complete"] = result.IsComplete, ["hits"] = hits, ["diagnostics"] = diagnostics
         };
-        Console.Out.Write(document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine);
+        Console.Out.Write(document.ToJsonString(CliJson.PlainIndented) + Environment.NewLine);
     }
 }

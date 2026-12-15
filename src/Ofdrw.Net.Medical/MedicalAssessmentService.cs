@@ -61,16 +61,13 @@ public sealed class MedicalAssessmentService
         var budgets = options.Archival.Preflight ?? throw new ArgumentException("Preflight options are required.", nameof(options));
         cancellationToken.ThrowIfCancellationRequested();
 
-        byte[]? bytes;
-        MedicalInputIdentity? identity;
-        try { (bytes, identity) = await Snapshot(input, budgets.LoadOptions.MaxInputBytes, cancellationToken).ConfigureAwait(false); }
-        finally { input.Position = 0; }
-        if (bytes == null)
+        var packageSnapshot = await PreflightPackageSnapshot.TryCaptureAsync(
+            input, budgets.LoadOptions.MaxInputBytes, computeSha256: true, cancellationToken).ConfigureAwait(false);
+        if (packageSnapshot == null)
             return Build(MedicalExecutionState.BudgetExhausted, "InputBudgetExceeded", null, new List<MedicalRuleObservation>(), null, null);
 
-        ArchivalAssessmentReport archival;
-        using (var copy = new MemoryStream(bytes, false))
-            archival = await new ArchivalAssessmentService().AssessAsync(copy, options.Archival, cancellationToken).ConfigureAwait(false);
+        var identity = new MedicalInputIdentity(packageSnapshot.ByteLength, packageSnapshot.Sha256);
+        var archival = await new ArchivalAssessmentService().AssessSnapshotAsync(packageSnapshot, options.Archival, cancellationToken).ConfigureAwait(false);
 
         var observations = new List<MedicalRuleObservation>();
         string? rootDocType = null;
@@ -78,7 +75,7 @@ public sealed class MedicalAssessmentService
         var reason = "Complete";
         try
         {
-            using var package = new MedicalPackage(bytes, budgets, cancellationToken);
+            using var package = new MedicalPackage(packageSnapshot, budgets, cancellationToken);
             var structure = OfdPackageScope.Walk(package.Reader);
             rootDocType = (string?)structure.Root?.Root?.Attribute("DocType");
             var context = new MedicalRuleContext(package, structure, options, mapping, archival);
@@ -96,23 +93,6 @@ public sealed class MedicalAssessmentService
         catch (MedicalInputRejectedException ex) { state = MedicalExecutionState.Error; reason = ex.Message; }
         catch (InvalidDataException) { state = MedicalExecutionState.Error; reason = "MalformedZip"; }
         return Build(state, reason, identity, observations, archival, rootDocType);
-    }
-
-    private static async Task<(byte[]?, MedicalInputIdentity?)> Snapshot(Stream input, long limit, CancellationToken token)
-    {
-        if (input.Length > limit) return (null, null);
-        using var copy = new MemoryStream();
-        using var hash = SHA256.Create();
-        var buffer = new byte[81920];
-        int count;
-        while ((count = await input.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false)) != 0)
-        {
-            if (count > limit - copy.Length) return (null, null);
-            hash.TransformBlock(buffer, 0, count, buffer, 0);
-            copy.Write(buffer, 0, count);
-        }
-        hash.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-        return (copy.ToArray(), new MedicalInputIdentity(copy.Length, BitConverter.ToString(hash.Hash!).Replace("-", string.Empty).ToLowerInvariant()));
     }
 
     private static MedicalAssessmentReport Build(MedicalExecutionState state, string reason, MedicalInputIdentity? identity,

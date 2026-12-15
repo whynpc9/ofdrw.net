@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Xml;
 using System.Xml.Linq;
+using Ofdrw.Net.Packaging.Archive;
 using Ofdrw.Net.Packaging.Preflight;
 
 namespace Ofdrw.Net.Medical.Internal;
@@ -40,8 +41,9 @@ internal sealed class MedicalPackage : IDisposable, IBoundedEntrySource
     internal const string Namespace2016 = OfdPackageReference.Namespace2016;
     internal const string ShortNamespace = OfdPackageReference.ShortNamespace;
 
-    private readonly ZipArchive zip;
-    private readonly Dictionary<string, ZipArchiveEntry> byName;
+    private readonly ZipArchive? zip;
+    private readonly Dictionary<string, ZipArchiveEntry>? byName;
+    private readonly OfdPackageArchive? cachedArchive;
     private readonly CancellationToken token;
     private readonly BoundedPackageXml xml;
 
@@ -49,10 +51,17 @@ internal sealed class MedicalPackage : IDisposable, IBoundedEntrySource
     internal BoundedPackageXml Reader => xml;
 
     internal MedicalPackage(byte[] bytes, ArchivalPreflightOptions budgets, CancellationToken token)
+        : this(PreflightPackageSnapshot.FromBytes(bytes), budgets, token)
     {
+    }
+
+    internal MedicalPackage(PreflightPackageSnapshot snapshot, ArchivalPreflightOptions budgets, CancellationToken token)
+    {
+        if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
+        if (budgets == null) throw new ArgumentNullException(nameof(budgets));
         this.token = token;
         xml = new BoundedPackageXml(this, budgets, token);
-        Directory = ReadCentralDirectory(bytes, budgets.LoadOptions.MaxEntryCount);
+        Directory = ReadCentralDirectory(snapshot.Bytes, budgets.LoadOptions.MaxEntryCount);
         // The same ZIP loading limits the embedded archival assessment applies, enforced before any entry is opened.
         var load = budgets.LoadOptions; long total = 0;
         foreach (var entry in Directory)
@@ -63,16 +72,29 @@ internal sealed class MedicalPackage : IDisposable, IBoundedEntrySource
             if (entry.UncompressedSize > 0 && entry.UncompressedSize > load.MaxCompressionRatio * Math.Max(1, entry.CompressedSize))
                 throw new MedicalBudgetExceededException("CompressionRatio");
         }
-        try { zip = new ZipArchive(new MemoryStream(bytes, false), ZipArchiveMode.Read); }
-        catch (InvalidDataException) { throw new MedicalInputRejectedException("MalformedZip"); }
-        byName = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in zip.Entries)
+
+        // Validate raw central-directory names before consulting the cached archive.
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in Directory)
         {
-            if (entry.FullName.EndsWith("/", StringComparison.Ordinal)) continue;
-            var name = entry.FullName.TrimStart('/');
-            if (byName.ContainsKey(name) || name.Contains("\\") || name.Split('/').Any(x => x == ".."))
+            if (!seenNames.Add(entry.Name) || entry.Name.Contains("\\") || entry.Name.Split('/').Any(x => x == ".."))
                 throw new MedicalInputRejectedException("UnsafeOrDuplicateEntry");
-            byName.Add(name, entry);
+        }
+
+        cachedArchive = snapshot.TryGetCachedArchive(budgets.LoadOptions);
+        if (cachedArchive == null)
+        {
+            try { zip = new ZipArchive(new MemoryStream(snapshot.Bytes, false), ZipArchiveMode.Read); }
+            catch (InvalidDataException) { throw new MedicalInputRejectedException("MalformedZip"); }
+            byName = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in zip.Entries)
+            {
+                if (entry.FullName.EndsWith("/", StringComparison.Ordinal)) continue;
+                var name = entry.FullName.TrimStart('/');
+                if (byName.ContainsKey(name) || name.Contains("\\") || name.Split('/').Any(x => x == ".."))
+                    throw new MedicalInputRejectedException("UnsafeOrDuplicateEntry");
+                byName.Add(name, entry);
+            }
         }
     }
 
@@ -82,11 +104,13 @@ internal sealed class MedicalPackage : IDisposable, IBoundedEntrySource
     /// <summary>File entries ordered by local header offset: the physical order a streaming reader sees.</summary>
     internal IReadOnlyList<MedicalZipEntry> PhysicalOrder => Directory.OrderBy(x => x.LocalOffset).ToList();
 
-    internal IEnumerable<string> EntryNames => byName.Keys;
+    internal IEnumerable<string> EntryNames => cachedArchive != null ? cachedArchive.EntryNames : byName!.Keys;
 
-    internal bool Exists(string name) => byName.ContainsKey(name);
+    internal bool Exists(string name) => cachedArchive != null ? cachedArchive.Contains(name) : byName!.ContainsKey(name);
 
-    internal long Length(string name) => byName.TryGetValue(name, out var entry) ? entry.Length : -1;
+    internal long Length(string name) => cachedArchive != null
+        ? (cachedArchive.TryGetBytes(name, out var bytes) ? bytes.Length : -1)
+        : (byName!.TryGetValue(name, out var entry) ? entry.Length : -1);
 
     internal void Visit() => xml.Visit();
 
@@ -94,7 +118,16 @@ internal sealed class MedicalPackage : IDisposable, IBoundedEntrySource
     internal byte[]? Head(string name, int max)
     {
         token.ThrowIfCancellationRequested();
-        if (!byName.TryGetValue(name, out var entry)) return null;
+        if (cachedArchive != null)
+        {
+            if (!cachedArchive.TryGetBytes(name, out var bytes)) return null;
+            var count = Math.Min(max, bytes.Length);
+            if (count <= 0) return Array.Empty<byte>();
+            var copy = new byte[count];
+            Buffer.BlockCopy(bytes, 0, copy, 0, count);
+            return copy;
+        }
+        if (!byName!.TryGetValue(name, out var entry)) return null;
         using var stream = entry.Open();
         var buffer = new byte[Math.Min(max, (int)Math.Min(int.MaxValue, Math.Max(0, entry.Length)))];
         var read = 0;
@@ -117,6 +150,7 @@ internal sealed class MedicalPackage : IDisposable, IBoundedEntrySource
 
     byte[] IBoundedEntrySource.ReadAll(string entry)
     {
+        if (cachedArchive != null) return cachedArchive.GetBytes(entry);
         var length = Length(entry);
         var bytes = Head(entry, (int)length) ?? Array.Empty<byte>();
         if (bytes.Length != length) throw new MedicalInputRejectedException("TruncatedEntry");
@@ -150,7 +184,7 @@ internal sealed class MedicalPackage : IDisposable, IBoundedEntrySource
         catch (XmlException) { return (false, 0, 0); }
     }
 
-    public void Dispose() => zip.Dispose();
+    public void Dispose() => zip?.Dispose();
 
     /// <summary>Resolves an OFD location against the entry that contains it; a leading slash is the package root.</summary>
     internal static bool TryResolve(string containingEntry, string? location, out string resolved) =>

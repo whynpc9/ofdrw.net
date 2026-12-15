@@ -5,6 +5,8 @@ using System.Xml.Linq;
 using Ofdrw.Net.Core.Models;
 using Ofdrw.Net.Layout.Editing;
 using Ofdrw.Net.Layout.Editing.Internal;
+using Ofdrw.Net.Packaging;
+using Ofdrw.Net.Packaging.Archive;
 using Ofdrw.Net.Reader.Readers;
 using Ofdrw.Net.Reader.Keywords.Internal;
 using Ofdrw.Net.Reader.Keywords;
@@ -18,17 +20,14 @@ public sealed class TextGeometryInputEquivalenceTests
     [Fact]
     public async Task ActualWriterReaderInputsReplayCompiledSlotsWithoutAnotherProvider()
     {
-        using var fixture = await Fixture.Create(); using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
+        using var fixture = await Fixture.Create();
         var metrics = new TextReplacementTests.Metrics();
-        var report = await session.PrepareAndWriteOwnedAsync(metrics, "B", "--");
-        await session.ReadOwnedOutputAsync();
-        var counts = session.VerifyOwnedGeometryInputs();
-        Assert.True(report.Changed); Assert.Equal(1, counts.Pages); Assert.Equal(1, counts.Roots);
+        using var run = await ComponentHarness.RunAsync(fixture.Input, metrics, "B", "--");
+        var counts = run.Verify();
+        Assert.Equal(1, counts.Pages); Assert.Equal(1, counts.Roots);
         Assert.Equal(1, counts.Slots); Assert.Equal(4, counts.Scalars); Assert.Equal(0, counts.ProviderOpens); Assert.Equal(0, counts.ProviderMeasures);
         Assert.Equal(1, metrics.Opens); Assert.Equal(2, metrics.Measures); Assert.Equal(1, metrics.Disposals);
         Assert.Equal(1, counts.FreshFontHashOperations); Assert.Equal(3, counts.FreshFontHashBytes);
-        Assert.Throws<InvalidOperationException>(() => session.VerifyOwnedGeometryInputs());
-        Assert.Throws<InvalidOperationException>(() => session.ReserveOwnedAtomicMetadata(fixture.Input + ".stage", default));
     }
 
     [Theory]
@@ -36,11 +35,11 @@ public sealed class TextGeometryInputEquivalenceTests
     [InlineData("", 4)]
     public async Task EveryAffectedNeighborAndZeroSlotSurvivesTheActualCompiledCapsule(string replacement, int scalars)
     {
-        using var fixture = await Fixture.Create(neighbors: true); using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
-        await session.PrepareAndWriteOwnedAsync(new TextReplacementTests.Metrics(), "B", replacement);
-        await session.ReadOwnedOutputAsync(); var counts = session.VerifyOwnedGeometryInputs();
+        using var fixture = await Fixture.Create(neighbors: true);
+        using var run = await ComponentHarness.RunAsync(fixture.Input, new TextReplacementTests.Metrics(), "B", replacement);
+        var counts = run.Verify();
         Assert.Equal(3, counts.Roots); Assert.Equal(5, counts.Slots); Assert.Equal(scalars, counts.Scalars);
-        var operation = Assert.IsType<OfdTextReplacementOperation>(Field(session, "ownedOperation"));
+        var operation = run.Operation;
         Assert.Equal(3, operation.GeometryExpectation!.Roots.Count);
         Assert.True(operation.GeometryExpectation.Roots[2].IdentityOnly);
         Assert.False(operation.GeometryExpectation.Roots[0].IdentityOnly);
@@ -50,23 +49,21 @@ public sealed class TextGeometryInputEquivalenceTests
     [Fact]
     public async Task DeletionRetainsTheActualMeasuredQualificationAndFiniteEmptySlot()
     {
-        using var fixture = await Fixture.Create(); using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
-        await session.PrepareAndWriteOwnedAsync(new TextReplacementTests.Metrics(), "ABC", "");
-        await session.ReadOwnedOutputAsync(); var counts = session.VerifyOwnedGeometryInputs();
+        using var fixture = await Fixture.Create();
+        using var run = await ComponentHarness.RunAsync(fixture.Input, new TextReplacementTests.Metrics(), "ABC", "");
+        var counts = run.Verify();
         Assert.Equal(1, counts.Slots); Assert.Equal(0, counts.Scalars);
-        var operation = Assert.IsType<OfdTextReplacementOperation>(Field(session, "ownedOperation"));
-        var root = Assert.Single(operation.GeometryExpectation!.Roots);
+        var root = Assert.Single(run.Operation.GeometryExpectation!.Roots);
         Assert.False(root.IdentityOnly); Assert.Empty(Assert.Single(root.Slots).Scalars);
     }
 
     [Fact]
     public async Task NonzeroPageOriginAndOriginalTranslationAreAppliedExactlyOnce()
     {
-        using var fixture = await Fixture.Create(translated: true); using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
-        await session.PrepareAndWriteOwnedAsync(new TextReplacementTests.Metrics(), "B", "--"); await session.ReadOwnedOutputAsync();
-        Assert.Equal(4, session.VerifyOwnedGeometryInputs().Scalars);
-        var operation = Assert.IsType<OfdTextReplacementOperation>(Field(session, "ownedOperation"));
-        var root = Assert.Single(operation.GeometryExpectation!.Roots);
+        using var fixture = await Fixture.Create(translated: true);
+        using var run = await ComponentHarness.RunAsync(fixture.Input, new TextReplacementTests.Metrics(), "B", "--");
+        Assert.Equal(4, run.Verify().Scalars);
+        var root = Assert.Single(run.Operation.GeometryExpectation!.Roots);
         Assert.Equal(5, root.PageX); Assert.Equal(7, root.PageY); Assert.Equal(.5, root.Tx); Assert.Equal(.75, root.Ty);
         Assert.Equal(2, root.Slots[0].Scalars[0].X); Assert.Equal(8, root.Slots[0].Scalars[0].Y);
     }
@@ -74,27 +71,12 @@ public sealed class TextGeometryInputEquivalenceTests
     [Fact]
     public async Task UnchangedNeighborRetainsOmittedAxisAndItsAuthoritativeInheritedStart()
     {
-        using var fixture = await Fixture.Create(neighbors: true, inherited: true); using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
-        await session.PrepareAndWriteOwnedAsync(new TextReplacementTests.Metrics(), "B", "--"); await session.ReadOwnedOutputAsync();
-        Assert.Equal(6, session.VerifyOwnedGeometryInputs().Scalars);
-        var operation = Assert.IsType<OfdTextReplacementOperation>(Field(session, "ownedOperation"));
-        var inherited = operation.GeometryExpectation!.Roots[1].Slots[1];
+        using var fixture = await Fixture.Create(neighbors: true, inherited: true);
+        using var run = await ComponentHarness.RunAsync(fixture.Input, new TextReplacementTests.Metrics(), "B", "--");
+        Assert.Equal(6, run.Verify().Scalars);
+        var inherited = run.Operation.GeometryExpectation!.Roots[1].Slots[1];
         Assert.DoesNotContain(inherited.Attributes, a => a.Name == "X"); Assert.Equal(2, inherited.X);
-        var actual = Assert.IsType<OfdDocumentPackage>(Field(session, "ownedReadback"));
-        Assert.Equal(0, ((OfdTextElement)actual.Pages[0].Elements[1]).Runs[1].XMillimeters);
-    }
-
-    [Theory]
-    [InlineData("source")]
-    [InlineData("context")]
-    public async Task PastAliasLoanPermanentlyRefusesPrivateQualification(string loan)
-    {
-        using var fixture = await Fixture.Create(); using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
-        if (loan == "source") _ = session.BoundSource; else _ = session.BoundContext;
-        var error = await Assert.ThrowsAsync<NotSupportedException>(() => session.PrepareAndWriteOwnedAsync(new TextReplacementTests.Metrics(), "B", "--"));
-        Assert.Contains("AliasWasLoaned", error.Message);
-        Assert.Null(Field(session, "ownedWriter")); Assert.Null(Field(session, "ownedSpool"));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => session.PrepareAndWriteOwnedAsync(new TextReplacementTests.Metrics(), "B", "--"));
+        Assert.Equal(0, ((OfdTextElement)run.Readback.Pages[0].Elements[1]).Runs[1].XMillimeters);
     }
 
     [Theory]
@@ -119,37 +101,31 @@ public sealed class TextGeometryInputEquivalenceTests
     [InlineData("extra-root")]
     public async Task ActualReadbackMutantsCannotSupplyTheirOwnExpectedInputs(string mutation)
     {
-        using var fixture = await Fixture.Create(); using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
-        await session.PrepareAndWriteOwnedAsync(new TextReplacementTests.Metrics(), "B", "--");
-        await session.ReadOwnedOutputAsync();
-        var operation = Assert.IsType<OfdTextReplacementOperation>(Field(session, "ownedOperation"));
-        var readback = Assert.IsType<OfdDocumentPackage>(Field(session, "ownedReadback"));
+        using var fixture = await Fixture.Create();
+        using var run = await ComponentHarness.RunAsync(fixture.Input, new TextReplacementTests.Metrics(), "B", "--");
         // Actual model/authoritative entries, never fabricated expected records.
-        Mutate(readback, mutation);
-        var error = Record.Exception(() => OfdTextGeometryInputVerifier.CompareIdentityBoundComponent(operation.GeometryExpectation!, operation, readback, default));
+        Mutate(run.Readback, mutation);
+        var error = Record.Exception(() => run.Verify());
         Assert.True(error is InvalidDataException or NotSupportedException, error?.ToString());
-        Assert.Throws<InvalidOperationException>(() => operation.Context.AssertActive());
+        Assert.Throws<InvalidOperationException>(() => run.Operation.Context.AssertActive());
     }
 
     [Fact]
     public async Task DistinctEqualFontArraysBothReceiveFreshHashes()
     {
-        using var fixture = await Fixture.Create(); using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
-        await session.PrepareAndWriteOwnedAsync(new TextReplacementTests.Metrics(), "B", "--"); await session.ReadOwnedOutputAsync();
-        var operation = Assert.IsType<OfdTextReplacementOperation>(Field(session, "ownedOperation"));
-        var actual = Assert.IsType<OfdDocumentPackage>(Field(session, "ownedReadback"));
-        actual.Fonts[0].Data = actual.Fonts[0].Data.ToArray();
-        var counts = OfdTextGeometryInputVerifier.CompareIdentityBoundComponent(operation.GeometryExpectation!, operation, actual, default);
+        using var fixture = await Fixture.Create();
+        using var run = await ComponentHarness.RunAsync(fixture.Input, new TextReplacementTests.Metrics(), "B", "--");
+        run.Readback.Fonts[0].Data = run.Readback.Fonts[0].Data.ToArray();
+        var counts = run.Verify();
         Assert.Equal(2, counts.FreshFontHashOperations); Assert.Equal(6, counts.FreshFontHashBytes);
     }
 
     [Fact]
     public async Task ForeignOperationAndCancelledComparisonAreRejected()
     {
-        using var fixture = await Fixture.Create(); using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
-        await session.PrepareAndWriteOwnedAsync(new TextReplacementTests.Metrics(), "B", "--"); await session.ReadOwnedOutputAsync();
-        var operation = Assert.IsType<OfdTextReplacementOperation>(Field(session, "ownedOperation"));
-        var actual = Assert.IsType<OfdDocumentPackage>(Field(session, "ownedReadback"));
+        using var fixture = await Fixture.Create();
+        using var run = await ComponentHarness.RunAsync(fixture.Input, new TextReplacementTests.Metrics(), "B", "--");
+        var operation = run.Operation; var actual = run.Readback;
         using var foreign = new OfdTextReplacementOperation(actual, new(), default);
         Assert.Throws<InvalidOperationException>(() => OfdTextGeometryInputVerifier.CompareIdentityBoundComponent(operation.GeometryExpectation!, foreign, actual, default));
         Assert.Throws<InvalidOperationException>(() => foreign.Context.AssertActive());
@@ -161,12 +137,11 @@ public sealed class TextGeometryInputEquivalenceTests
     [Fact]
     public async Task SupplementaryInsertionKeepsItsExactScalarSpanGlyphAndPreparedProvenance()
     {
-        using var fixture = await Fixture.Create(); using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
-        await session.PrepareAndWriteOwnedAsync(new TextReplacementTests.Metrics(), "B", "\U00020000");
-        await session.ReadOwnedOutputAsync(); var counts = session.VerifyOwnedGeometryInputs();
+        using var fixture = await Fixture.Create();
+        using var run = await ComponentHarness.RunAsync(fixture.Input, new TextReplacementTests.Metrics(), "B", "\U00020000");
+        var counts = run.Verify();
         Assert.Equal(3, counts.Scalars);
-        var operation = Assert.IsType<OfdTextReplacementOperation>(Field(session, "ownedOperation"));
-        var inserted = operation.GeometryExpectation!.Roots[0].Slots[0].Scalars[1];
+        var inserted = run.Operation.GeometryExpectation!.Roots[0].Slots[0].Scalars[1];
         Assert.True(inserted.Inserted); Assert.Equal(0x20000, inserted.Metric.Scalar); Assert.Equal((uint)0x20000, inserted.Metric.GlyphId);
         Assert.Equal(2, inserted.RawLength); Assert.Equal(2, inserted.Metric.Utf16Length); Assert.Equal(-1, inserted.OriginalRawStart);
     }
@@ -174,26 +149,25 @@ public sealed class TextGeometryInputEquivalenceTests
     [Fact]
     public async Task FreshCaptureQuotaAdmissionFailsTerminallyWithoutAFontHashOrFallback()
     {
-        using var fixture = await Fixture.Create(); using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
-        await session.PrepareAndWriteOwnedAsync(new TextReplacementTests.Metrics(), "B", "--"); await session.ReadOwnedOutputAsync();
-        var operation = Assert.IsType<OfdTextReplacementOperation>(Field(session, "ownedOperation"));
-        var actual = Assert.IsType<OfdDocumentPackage>(Field(session, "ownedReadback")); var material = operation.Context.Material;
+        using var fixture = await Fixture.Create();
+        using var run = await ComponentHarness.RunAsync(fixture.Input, new TextReplacementTests.Metrics(), "B", "--");
+        var material = run.Operation.Context.Material;
         material.ChargeCopy(536_870_912L - material.CloneCopyBytes - 3072L, default); var work = material.ValidationWorkBytes;
-        var error = Assert.Throws<InvalidDataException>(() => OfdTextGeometryInputVerifier.CompareIdentityBoundComponent(operation.GeometryExpectation!, operation, actual, default));
+        var error = Assert.Throws<InvalidDataException>(() => run.Verify());
         Assert.Contains("clone-copy", error.Message); Assert.Equal(work, material.ValidationWorkBytes);
-        Assert.Throws<InvalidOperationException>(() => operation.Context.AssertActive());
+        Assert.Throws<InvalidOperationException>(() => run.Operation.Context.AssertActive());
     }
 
     [Fact]
     public async Task ProviderClosureFailureNeverSealsTheFrozenLiveDraft()
     {
-        using var fixture = await Fixture.Create(); using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
+        using var fixture = await Fixture.Create();
         var primary = new InvalidDataException("actual final provider disposal failed");
-        var provider = new TextReplacementTests.Metrics { Callback = phase => { if (phase == "dispose") throw primary; } };
-        Assert.Same(primary, await Record.ExceptionAsync(() => session.PrepareAndWriteOwnedAsync(provider, "B", "--")));
-        var operation = Assert.IsType<OfdTextReplacementOperation>(Field(session, "ownedOperation"));
-        Assert.Null(operation.GeometryExpectation); Assert.Null(Field(session, "ownedWriter")); Assert.Null(Field(session, "ownedSpool"));
-        Assert.Equal(1, provider.Disposals);
+        var metrics = new TextReplacementTests.Metrics { Callback = phase => { if (phase == "dispose") throw primary; } };
+        using var open = await ComponentHarness.OpenAsync(fixture.Input);
+        Assert.Same(primary, Assert.Throws<InvalidDataException>(() => open.PrepareOnly(metrics, "B", "--")));
+        Assert.Null(open.Operation.GeometryExpectation);
+        Assert.Equal(1, metrics.Disposals);
     }
 
     [Fact]
@@ -224,9 +198,9 @@ public sealed class TextGeometryInputEquivalenceTests
     public async Task LongMetadataProjectionRefusesBeforeScanningWhenRemainingWorkIsInsufficient()
     {
         using var fixture = await Fixture.Create(longMetadata: true);
-        using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
-        var context = Assert.IsType<OfdControlledEditContext>(Field(session, "context"));
-        var package = Assert.IsType<OfdDocumentPackage>(Field(session, "source"));
+        using var open = await ComponentHarness.OpenAsync(fixture.Input);
+        var context = open.Context;
+        var package = open.Source;
         var setupReached = false; var projectionReturned = false;
         var metrics = new TextReplacementTests.Metrics { Callback = phase =>
         {
@@ -243,23 +217,22 @@ public sealed class TextGeometryInputEquivalenceTests
             _ = admission.CaptureFontInput(font.Id, TextReplacementTests.Text(package));
             projectionReturned = true;
         } };
-        var error = await Assert.ThrowsAsync<InvalidDataException>(() => session.PrepareAndWriteOwnedAsync(metrics, "B", "--"));
+        var error = Assert.Throws<InvalidDataException>(() => open.PrepareOnly(metrics, "B", "--"));
         Assert.True(setupReached, error.ToString()); Assert.False(projectionReturned); Assert.True(OfdTraversalBudget.IsLimit(error));
         Assert.Contains("validation work", error.Message); Assert.Contains("CaptureFontInput", error.StackTrace);
         Assert.True(Record.Exception(() => context.AssertActive()) is InvalidOperationException or ObjectDisposedException);
-        Assert.Null(Field(session, "ownedWriter")); Assert.Null(Field(session, "ownedSpool"));
     }
 
     [Fact]
     public async Task FrozenLivePathAndSharedDigestReferencesAreAlreadyRetainedBeforeProviderClosure()
     {
         using var fixture = await Fixture.Create(neighbors: true);
-        using var session = await OfdTextReplacementFileSession.OpenForPrivateCliJobAsync(fixture.Input);
+        using var open = await ComponentHarness.OpenAsync(fixture.Input);
         var inspected = false;
         var metrics = new TextReplacementTests.Metrics { Callback = phase =>
         {
             if (phase != "statistics") return;
-            var operation = Assert.IsType<OfdTextReplacementOperation>(Field(session, "ownedOperation"));
+            var operation = open.Operation;
             Assert.Null(operation.GeometryExpectation);
             var builder = Field(operation, "geometryBuilder")!;
             var roots = Assert.IsType<OfdTextGeometryExpectation.Root[]>(Field(builder, "frozenRoots"));
@@ -272,7 +245,7 @@ public sealed class TextGeometryInputEquivalenceTests
             }
             Assert.Equal(storage, operation.Context.Material.StorageBytes); inspected = true;
         } };
-        await session.PrepareAndWriteOwnedAsync(metrics, "B", "--"); Assert.True(inspected);
+        using var _written = await open.PrepareWriteAndReadbackAsync(metrics, "B", "--"); Assert.True(inspected);
     }
 
     [Fact]
@@ -492,6 +465,78 @@ public sealed class TextGeometryInputEquivalenceTests
         package.PreservedEntries[entry] = Encoding.UTF8.GetBytes(page.ToString(SaveOptions.DisableFormatting));
     }
     private static object? Field(object owner, string name) => owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner);
+
+    private sealed class ComponentHarness : IDisposable
+    {
+        private readonly OfdSerializedGuard guard;
+        internal OfdControlledEditContext Context { get; }
+        internal OfdDocumentPackage Source { get; }
+        internal OfdTextReplacementOperation Operation { get; }
+        internal OfdDocumentPackage Readback { get; private set; } = null!;
+
+        private ComponentHarness(OfdControlledEditContext context, OfdDocumentPackage source, OfdSerializedGuard guard, OfdTextReplacementOperation operation)
+        { Context = context; Source = source; this.guard = guard; Operation = operation; }
+
+        internal static async Task<ComponentHarness> OpenAsync(string inputPath)
+        {
+            var context = new OfdControlledEditContext(new OfdModelLimits());
+            try
+            {
+                using var input = File.OpenRead(inputPath);
+                var source = await new OfdReader().ReadControlledAsync(input, new OfdPackageLoadOptions(), context);
+                var guard = context.CaptureSource(source);
+                var operation = OfdTextReplacementOperation.ForPrivateSave(source, context, guard, new OfdTextReplacementOptions(), default);
+                return new ComponentHarness(context, source, guard, operation);
+            }
+            catch { context.Dispose(); throw; }
+        }
+
+        internal static async Task<ComponentHarness> RunAsync(string inputPath, TextReplacementTests.Metrics metrics, string keyword, string replacement)
+        {
+            var harness = await OpenAsync(inputPath);
+            try { await harness.PrepareWriteAndReadbackAsync(metrics, keyword, replacement); return harness; }
+            catch { harness.Dispose(); throw; }
+        }
+
+        internal List<OfdTextReplacementRoot>? PrepareOnly(TextReplacementTests.Metrics metrics, string keyword, string replacement)
+        {
+            try
+            {
+                List<OfdTextReplacementRoot>? roots = null;
+                _ = OfdKeywordEditSource.Analyze(Source, new[] { 0 }, keyword, metrics,
+                    new OfdKeywordLocatorLimits(), Operation.Options.SearchOptions,
+                    Context.Material, () => Operation.Validate(default), capture =>
+                    {
+                        var requests = capture.CurrentHits.Select(hit => new OfdTextReplacement(hit, replacement)).ToArray();
+                        var pages = new HashSet<int>(requests.Select(r => r.Hit.PageIndex));
+                        var builder = Operation.BeginGeometryExpectation(capture, pages.Count);
+                        roots = OfdTextReplacementFitAdapter.Plan(capture, requests, Operation, default, pages, builder);
+                    }, default, Operation.BeforeCallback);
+                Operation.CloseGeometryPreparation();
+                return roots;
+            }
+            catch (Exception error) { Operation.Fail(error); Operation.Dispose(); throw; }
+        }
+
+        internal async Task<ComponentHarness> PrepareWriteAndReadbackAsync(TextReplacementTests.Metrics metrics, string keyword, string replacement)
+        {
+            var roots = PrepareOnly(metrics, keyword, replacement) ?? new List<OfdTextReplacementRoot>();
+            var edits = roots.Where(r => !r.Plan.Requests.All(v => v.Disposition == OfdTextFitDisposition.Unchanged))
+                .Select(r => new OfdRetainedTextEdit(r.Owner, r.Slots)).ToArray();
+            using var batch = OfdRetainedTextEditBatch.Capture(Source, guard, Context, edits, default);
+            using var prepared = OfdPackageWriter.PrepareContinuousTextEdit(Source, guard, Context, batch, default);
+            using var spool = new MemoryStream();
+            _ = await prepared.WriteAsync(spool);
+            spool.Position = 0;
+            Readback = await new OfdReader().ReadControlledAsync(spool, new OfdPackageLoadOptions(), Context);
+            return this;
+        }
+
+        internal OfdTextGeometryInputStatistics Verify()
+            => OfdTextGeometryInputVerifier.CompareIdentityBoundComponent(Operation.GeometryExpectation!, Operation, Readback, default);
+
+        public void Dispose() { Operation.Dispose(); Context.Dispose(); }
+    }
     private sealed class Fixture(string directory) : IDisposable
     {
         internal string Input => Path.Combine(directory, "input.ofd");

@@ -109,7 +109,7 @@ internal sealed class ArchivalFontAnalysis
             var pns = page.Value.Name.Namespace;
             var pageFonts = new Dictionary<string, FontDeclaration?>(documentFonts, StringComparer.Ordinal);
             // The reader and preflight treat {pageDirectory}/PageRes.xml as a fixed page resource even without a PageRes link.
-            var sibling = page.Key.Substring(0, page.Key.LastIndexOf('/') + 1) + "PageRes.xml";
+            var sibling = OfdPackageReference.ImplicitPageResPath(page.Key);
             if (context.Archive.Contains(sibling)) ReadTable(page.Key, sibling, page.Value, pageFonts);
             foreach (var reference in page.Value.Elements(pns + "PageRes")) ReadResources(page.Key, reference, pageFonts);
             foreach (var text in page.Value.Descendants(pns + "TextObject"))

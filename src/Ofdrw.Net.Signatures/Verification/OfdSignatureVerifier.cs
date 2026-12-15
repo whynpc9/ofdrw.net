@@ -5,10 +5,9 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
-using Ofdrw.Net.Core.IO;
-using Ofdrw.Net.Core.Models;
 using Ofdrw.Net.Packaging.Archive;
 using Ofdrw.Net.Signatures.Crypto;
+using Ofdrw.Net.Signatures.Internal;
 
 namespace Ofdrw.Net.Signatures.Verification;
 
@@ -58,7 +57,7 @@ public sealed class OfdSignatureVerifier
             .LoadAsync(ofdInput, cancellationToken)
             .ConfigureAwait(false);
         var report = new OfdSignatureVerificationReport();
-        if (!archive.Contains("OFD.xml"))
+        if (!archive.TryGetBytes("OFD.xml", out var ofdBytes))
         {
             report.Issues.Add("OFD.xml is missing.");
             return report;
@@ -67,9 +66,11 @@ public sealed class OfdSignatureVerifier
         XDocument ofd;
         try
         {
-            ofd = OfdXmlEnvelope.ParseDocument(
-                archive.ReadUtf8Text("OFD.xml"),
-                LoadOptions.PreserveWhitespace);
+            ofd = OfdSignatureXml.Parse(ofdBytes, LoadOptions.PreserveWhitespace, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception exception)
         {
@@ -86,12 +87,22 @@ public sealed class OfdSignatureVerifier
             report.Issues.Add("A signatures list declaration has a blank location.");
         }
 
-        var signatureLocations = declarations
-            .Select(element => element.Value)
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(NormalizePath)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var signatureLocations = new List<string>();
+        var seenLocations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var element in declarations)
+        {
+            if (string.IsNullOrWhiteSpace(element.Value)) continue;
+            if (!OfdSignaturePackagePaths.TryResolveLocation(
+                    "OFD.xml", element.Value, archive.Contains, out var resolved, out var ambiguous))
+            {
+                declarationsComplete = false;
+                report.Issues.Add(ambiguous
+                    ? $"Signatures list path is ambiguous: {element.Value}"
+                    : $"Signatures list leaves the package root: {element.Value}");
+                continue;
+            }
+            if (seenLocations.Add(resolved)) signatureLocations.Add(resolved);
+        }
         if (signatureLocations.Count == 0)
         {
             if (!report.HasSignatureDeclarations)
@@ -132,25 +143,26 @@ public sealed class OfdSignatureVerifier
 
     private async Task<bool> VerifySignatureListAsync(
         OfdPackageArchive archive,
-        string location,
+        string listPath,
         bool supportsRelative,
         OfdSignatureVerificationReport report,
         OfdSignatureVerificationBudget budget,
         CancellationToken cancellationToken)
     {
-        var listPath = NormalizePath(location);
         if (!archive.TryGetBytes(listPath, out var listBytes))
         {
-            report.Issues.Add($"Signatures list is missing: {location}");
+            report.Issues.Add($"Signatures list is missing: {listPath}");
             return false;
         }
 
         XDocument list;
         try
         {
-            list = OfdXmlEnvelope.ParseDocument(
-                System.Text.Encoding.UTF8.GetString(listBytes).TrimStart('\uFEFF'),
-                LoadOptions.PreserveWhitespace);
+            list = OfdSignatureXml.Parse(listBytes, LoadOptions.PreserveWhitespace, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception exception)
         {
@@ -258,9 +270,11 @@ public sealed class OfdSignatureVerifier
         XDocument signature;
         try
         {
-            signature = OfdXmlEnvelope.ParseDocument(
-                System.Text.Encoding.UTF8.GetString(signatureBytes).TrimStart('\uFEFF'),
-                LoadOptions.PreserveWhitespace);
+            signature = OfdSignatureXml.Parse(signatureBytes, LoadOptions.PreserveWhitespace, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception exception)
         {
@@ -285,28 +299,30 @@ public sealed class OfdSignatureVerifier
         {
             budget.VisitReference(cancellationToken);
             var fileReference = reference.Attribute("FileRef")?.Value ?? string.Empty;
+            var resolvedReference = OfdSignaturePackagePaths.TryResolveRootFileRef(
+                fileReference, archive.Contains, out var entryName, out var isUnsafe, out var isAmbiguous);
             var referenceResult = new OfdReferenceVerificationResult
             {
                 FileReference = fileReference,
-                ResolvedEntryName = NormalizePath(fileReference),
+                ResolvedEntryName = resolvedReference
+                    ? entryName
+                    : fileReference.Replace('\\', '/').TrimStart('/'),
                 DigestAlgorithmSupported =
                     OfdDigestAlgorithms.IsSupported(result.CheckMethod)
             };
             result.References.Add(referenceResult);
-            if (!TryNormalizePath(fileReference, out var literalEntryName) ||
-                !OfdPackagePath.TryResolve(string.Empty, fileReference, out var entryName))
+            if (isUnsafe)
             {
                 referenceResult.Error = "The reference path is unsafe.";
                 continue;
             }
 
-            if (HasConflictingEntry(archive, literalEntryName, entryName))
+            if (isAmbiguous)
             {
                 referenceResult.Error = "The reference path is ambiguous.";
                 continue;
             }
 
-            referenceResult.ResolvedEntryName = entryName;
             if (!archive.TryGetBytes(entryName, out var entryBytes))
             {
                 referenceResult.Error = "The referenced package entry is missing.";
@@ -446,42 +462,16 @@ public sealed class OfdSignatureVerifier
         OfdSignatureVerificationResult result,
         out string resolved)
     {
-        if (!OfdPackagePath.TryResolve(containingPath, reference, out resolved))
+        if (OfdSignaturePackagePaths.TryResolveLocation(
+                containingPath, reference, archive.Contains, out resolved, out var isAmbiguous))
         {
-            result.CryptographicStatus = OfdCryptographicVerificationStatus.Error;
-            result.CryptographicMessage = $"{field} leaves the package root.";
-            return false;
+            return true;
         }
 
-        // ZIP keys retain literal dot and empty segments. Check the former
-        // lookup spelling so canonicalization cannot switch between two entries.
-        var literalPath = NormalizePath(reference.StartsWith("/", StringComparison.Ordinal)
-            ? reference
-            : OfdPackagePath.GetDirectory(containingPath) + "/" + reference);
-        if (HasConflictingEntry(archive, literalPath, resolved))
-        {
-            result.CryptographicStatus = OfdCryptographicVerificationStatus.Error;
-            result.CryptographicMessage = $"{field} is ambiguous.";
-            return false;
-        }
-
-        return true;
-    }
-
-    private static bool HasConflictingEntry(OfdPackageArchive archive, string literalPath, string resolvedPath)
-    {
-        return !string.Equals(literalPath, resolvedPath, StringComparison.OrdinalIgnoreCase) &&
-            archive.Contains(literalPath) && archive.Contains(resolvedPath);
-    }
-
-    private static string NormalizePath(string path)
-    {
-        return path.Replace('\\', '/').TrimStart('/');
-    }
-
-    private static bool TryNormalizePath(string path, out string normalized)
-    {
-        normalized = NormalizePath(path);
-        return !normalized.Split('/').Any(segment => segment == "..");
+        result.CryptographicStatus = OfdCryptographicVerificationStatus.Error;
+        result.CryptographicMessage = isAmbiguous
+            ? $"{field} is ambiguous."
+            : $"{field} leaves the package root.";
+        return false;
     }
 }

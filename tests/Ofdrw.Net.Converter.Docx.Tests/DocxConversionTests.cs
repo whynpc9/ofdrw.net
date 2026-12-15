@@ -1011,6 +1011,27 @@ public sealed partial class DocxConversionTests
         Assert.All(package.Pages, page => Assert.Single(page.Elements.OfType<OfdImageElement>()));
     }
 
+    [Fact]
+    public async Task GeneratedDocx_TwoArgConverterWithBuiltInPdfToOfdEmitsShortNamespace()
+    {
+        var converter = new DocxToOfdConverter(
+            new DocxToPdfConverter(new DocxConversionOptions
+            {
+                Engine = DocxConversionEngine.BuiltIn,
+                OfdMode = DocxToOfdMode.DualLayer
+            }),
+            new PdfToOfdConverter());
+
+        await using var output = new MemoryStream();
+        await using (var input = File.OpenRead(ResolveGeneratedSample()))
+        {
+            await converter.ConvertAsync(input, output);
+        }
+
+        output.Position = 0;
+        AssertPackageNamespace(output, OfdConstants.Namespace);
+    }
+
     private static void AssertPackageNamespace(Stream ofd, string expectedNamespace)
     {
         using var zip = new ZipArchive(ofd, ZipArchiveMode.Read, leaveOpen: true);

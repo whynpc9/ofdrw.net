@@ -51,6 +51,100 @@ public sealed class OfdReader : IOfdReader
         }
     }
 
+    /// <summary>Lists DocBody declarations in source order for an already-loaded package.</summary>
+    public IReadOnlyList<OfdDocumentDescriptor> ListDocuments(
+        OfdDocumentPackage package,
+        CancellationToken cancellationToken = default)
+    {
+        if (package is null)
+        {
+            throw new ArgumentNullException(nameof(package));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (package.PreservedEntries.TryGetValue("OFD.xml", out var ofdBytes))
+        {
+            var limits = new OfdModelLimits();
+            var material = new OfdModelMaterialization(limits);
+            var xml = OfdSafeXml.Parse(ofdBytes, limits.MaxSourceXmlBytes, limits.MaxDepth, LoadOptions.None, cancellationToken);
+            return Array.AsReadOnly(DocumentBodies(xml, material, cancellationToken).Select(body => body.Descriptor).ToArray());
+        }
+
+        var docId = string.IsNullOrWhiteSpace(package.Options.DocumentId) ? "Doc_0" : package.Options.DocumentId;
+        return Array.AsReadOnly(new[]
+        {
+            new OfdDocumentDescriptor(
+                0,
+                docId + "/Document.xml",
+                package.Options.Metadata.Title,
+                Array.Empty<string>(),
+                package.Options.Metadata.CreationDate?.ToString("O", CultureInfo.InvariantCulture),
+                package.Options.Metadata.ModificationDate?.ToString("O", CultureInfo.InvariantCulture))
+        });
+    }
+
+    /// <summary>Counts <c>Signature</c> records declared in the signature lists referenced by <paramref name="document"/>.</summary>
+    public int CountDeclaredSignatureRecords(
+        OfdDocumentPackage package,
+        OfdDocumentDescriptor document,
+        CancellationToken cancellationToken = default)
+    {
+        if (package is null)
+        {
+            throw new ArgumentNullException(nameof(package));
+        }
+
+        if (document is null)
+        {
+            throw new ArgumentNullException(nameof(document));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (document.SignatureListPaths.Count == 0)
+        {
+            return 0;
+        }
+
+        var limits = new OfdModelLimits();
+        var material = new OfdModelMaterialization(limits);
+        var count = 0;
+        foreach (var rawListPath in document.SignatureListPaths)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(rawListPath))
+            {
+                continue;
+            }
+
+            string listPath;
+            try
+            {
+                listPath = material.ResolvePath("OFD.xml", rawListPath.Trim(), cancellationToken);
+            }
+            catch (InvalidDataException)
+            {
+                continue;
+            }
+
+            if (!package.PreservedEntries.TryGetValue(listPath, out var bytes))
+            {
+                continue;
+            }
+
+            try
+            {
+                var doc = OfdSafeXml.Parse(bytes, limits.MaxSourceXmlBytes, limits.MaxDepth, LoadOptions.None, cancellationToken);
+                count += doc.Root?.Elements().Count(node => node.Name.LocalName == "Signature") ?? 0;
+            }
+            catch (Exception ex) when (ex is XmlException or InvalidDataException)
+            {
+                // Tolerate malformed optional signature lists during inspection count.
+            }
+        }
+
+        return count;
+    }
+
     public async Task<OfdDocumentPackage> ReadAsync(Stream ofdStream, CancellationToken cancellationToken = default)
     {
         return await ReadAsync(ofdStream, new OfdPackageLoadOptions(), cancellationToken).ConfigureAwait(false);
@@ -560,10 +654,19 @@ public sealed class OfdReader : IOfdReader
             var signatures = body.Elements(ns + "Signatures")
                 .Select(node => material.ResolvePath("OFD.xml", ReadValue(node, material, token) ?? string.Empty, token))
                 .ToArray();
-            var title = ReadValue(body.Element(ns + "DocInfo")?.Element(ns + "Title"), material, token);
-            result.Add((body, new OfdDocumentDescriptor(result.Count, path, title, signatures)));
+            var docInfo = body.Element(ns + "DocInfo");
+            var title = ReadValue(docInfo?.Element(ns + "Title"), material, token);
+            var creationDateText = NormalizeScalar(ReadValue(docInfo?.Element(ns + "CreationDate"), material, token));
+            var modificationDateText = NormalizeScalar(ReadValue(docInfo?.Element(ns + "ModDate"), material, token));
+            result.Add((body, new OfdDocumentDescriptor(result.Count, path, title, signatures, creationDateText, modificationDateText)));
         }
         return result;
+
+        static string? NormalizeScalar(string? value)
+        {
+            var trimmed = value?.Trim();
+            return string.IsNullOrEmpty(trimmed) ? null : trimmed;
+        }
     }
 
     private sealed class AnnotationFiles
@@ -1056,8 +1159,7 @@ public sealed class OfdReader : IOfdReader
             if (fontFile is not null && !string.IsNullOrWhiteSpace(file))
             {
                 material.ReserveReadModel(256L + 16L * ((baseLocation?.Length ?? 0) + file!.Length), cancellationToken);
-                var reference = string.IsNullOrWhiteSpace(baseLocation) || file!.StartsWith("/", StringComparison.Ordinal)
-                    ? file! : baseLocation!.TrimEnd('/') + "/" + file;
+                var reference = OfdPackagePath.ComposeResourceReference(baseLocation, file!);
                 if (archive.TryGetBytes(material.ResolvePath(resourcePath, reference, cancellationToken), out var bytes) && bytes.Length > 0)
                 { resource.Data = bytes; resolvedFile = true; }
             }
@@ -1126,9 +1228,7 @@ public sealed class OfdReader : IOfdReader
             }
 
             material.ReserveReadModel(512L + 16L * ((baseLoc?.Length ?? 0) + file!.Length + (media.Attribute("Format")?.Value.Length ?? 0)), cancellationToken);
-            var mediaLoc = string.IsNullOrWhiteSpace(baseLoc) || file!.StartsWith("/", StringComparison.Ordinal)
-                ? file!
-                : $"{baseLoc!.TrimEnd('/')}/{file.TrimStart('/')}";
+            var mediaLoc = OfdPackagePath.ComposeResourceReference(baseLoc, file!);
 
             var mediaPath = material.ResolvePath(resPath, mediaLoc, cancellationToken);
             // Resource indexing only sniffs a declaration. Structural image

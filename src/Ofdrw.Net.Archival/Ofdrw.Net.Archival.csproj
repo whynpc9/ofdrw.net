@@ -8,5 +8,7 @@
     <!-- Dependency direction: Archival -> Packaging -> Core. Converter, Layout, Reader and Cli must not reference this project. -->
     <ProjectReference Include="../Ofdrw.Net.Packaging/Ofdrw.Net.Packaging.csproj" />
     <InternalsVisibleTo Include="Ofdrw.Net.Archival.Tests" />
+    <InternalsVisibleTo Include="Ofdrw.Net.Medical" />
+    <InternalsVisibleTo Include="Ofdrw.Net.Medical.Tests" />
   </ItemGroup>
 </Project>

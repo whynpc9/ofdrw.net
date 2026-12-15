@@ -678,79 +678,20 @@ internal static partial class Cli
     }
 
     private static string ReadValue(string[] args, ref int index, string option)
-    {
-        if (index + 1 >= args.Length)
-        {
-            throw new ArgumentException($"Missing value for {option}.");
-        }
+        => CliOptionCursor.ReadValue(args, ref index, option);
 
-        // A required value owns the next token, including literal -h/--help paths.
-        index++;
-        return args[index];
-    }
-
+    // Preserved as private static wrappers on Cli for Audit006RegressionTests reflection checks.
     private static IReadOnlyList<int>? ParsePages(string? value)
-        => ParsePages(value, MaximumSelectedPages);
+        => CliPageSelection.ParsePages(value, MaximumSelectedPages);
 
     private static IReadOnlyList<int>? ParsePages(string? value, int maximumSelectedPages)
-    {
-        // Bound splitting and whitespace scanning as well as the eventual page list.
-        if (value is not null && value.Length > 32 * maximumSelectedPages)
-        {
-            throw new ArgumentException("Page selection expression capacity exceeded.");
-        }
-
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        var pages = new List<int>();
-        foreach (var part in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            var range = part.Split('-', StringSplitOptions.TrimEntries);
-            if (range.Length is < 1 or > 2)
-            {
-                throw new ArgumentException($"Invalid page range: {part}");
-            }
-
-            var start = ParseOneBasedPage(range[0]);
-            var end = range.Length == 1 ? start : ParseOneBasedPage(range[1]);
-            if (end < start)
-            {
-                throw new ArgumentException($"Invalid descending page range: {part}");
-            }
-
-            var count = GetPageRangeCount(start, end, maximumSelectedPages - pages.Count);
-            for (var offset = 0; offset < count; offset++)
-            {
-                pages.Add(checked(start + offset));
-            }
-        }
-
-        return pages;
-    }
+        => CliPageSelection.ParsePages(value, maximumSelectedPages);
 
     private static long GetPageRangeCount(int start, int end, int remainingCapacity)
-    {
-        var count = checked((long)end - start + 1);
-        if (count > remainingCapacity)
-        {
-            throw new ArgumentException("Selected-page capacity exceeded.");
-        }
-
-        return count;
-    }
+        => CliPageSelection.GetPageRangeCount(start, end, remainingCapacity);
 
     private static int ParseOneBasedPage(string value)
-    {
-        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var page) || page <= 0)
-        {
-            throw new ArgumentException($"Invalid page number: {value}");
-        }
-
-        return page - 1;
-    }
+        => CliPageSelection.ParseOneBasedPage(value);
 
     private static DocxConversionEngine ParseDocxEngine(string value)
     {

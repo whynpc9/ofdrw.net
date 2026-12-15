@@ -54,26 +54,39 @@ public sealed class ArchivalAssessmentService
         var fonts = options.SnapshotFonts();
         cancellationToken.ThrowIfCancellationRequested();
 
-        byte[]? bytes;
-        ArchivalInputIdentity? identity;
-        try { (bytes, identity) = await Snapshot(input, preflight.LoadOptions.MaxInputBytes, cancellationToken).ConfigureAwait(false); }
-        finally { input.Position = 0; }
-        if (bytes == null)
+        var packageSnapshot = await PreflightPackageSnapshot.TryCaptureAsync(
+            input, preflight.LoadOptions.MaxInputBytes, computeSha256: true, cancellationToken).ConfigureAwait(false);
+        if (packageSnapshot == null)
             return Build(profile, ArchivalExecutionState.BudgetExhausted, "InputBudgetExceeded", null, null,
                 new ArchivalScopeResult(), Array.Empty<ArchivalClauseObservation>(), new HashSet<string>());
 
-        using var copy = new MemoryStream(bytes, false);
-        var coverage = await new ArchivalCoverageService().CheckAsync(copy, preflight, cancellationToken).ConfigureAwait(false);
-        copy.Position = 0;
-        OfdPackageArchive? archive = null;
-        string? loadFailure = null;
-        try { archive = await new OfdPackageLoader().LoadAsync(copy, preflight.LoadOptions, cancellationToken).ConfigureAwait(false); }
-        catch (InvalidDataException ex)
-        {
-            // The public loader reports configured limits and malformed ZIPs with the same exception type; limit
-            // failures carry an internal marker so the classification does not depend on message text.
-            loadFailure = OfdPackageLoader.IsLimitFailure(ex) ? "InputBudgetExceeded" : "InputRejected";
-        }
+        return await AssessSnapshotCoreAsync(packageSnapshot, profile, preflight, fonts, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal Task<ArchivalAssessmentReport> AssessSnapshotAsync(PreflightPackageSnapshot packageSnapshot,
+        ArchivalAssessmentOptions options, CancellationToken cancellationToken = default)
+    {
+        if (packageSnapshot == null) throw new ArgumentNullException(nameof(packageSnapshot));
+        if (options == null) throw new ArgumentNullException(nameof(options));
+        var profile = options.ResolveProfile();
+        var preflight = options.SnapshotPreflight();
+        var fonts = options.SnapshotFonts();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (packageSnapshot.ExceededInputLimit || packageSnapshot.ByteLength > preflight.LoadOptions.MaxInputBytes)
+            return Task.FromResult(Build(profile, ArchivalExecutionState.BudgetExhausted, "InputBudgetExceeded", null, null,
+                new ArchivalScopeResult(), Array.Empty<ArchivalClauseObservation>(), new HashSet<string>()));
+        return AssessSnapshotCoreAsync(packageSnapshot, profile, preflight, fonts, cancellationToken);
+    }
+
+    private async Task<ArchivalAssessmentReport> AssessSnapshotCoreAsync(PreflightPackageSnapshot packageSnapshot,
+        ArchivalInputProfile profile, ArchivalPreflightOptions preflight, ArchivalFontPolicy fonts,
+        CancellationToken cancellationToken)
+    {
+        var identity = new ArchivalInputIdentity(packageSnapshot.ByteLength, packageSnapshot.Sha256);
+        var coverage = await new ArchivalCoverageService().CheckSnapshotAsync(packageSnapshot, preflight, cancellationToken).ConfigureAwait(false);
+        var loaded = await packageSnapshot.LoadArchiveAsync(preflight.LoadOptions, cancellationToken).ConfigureAwait(false);
+        OfdPackageArchive? archive = loaded.Archive;
+        string? loadFailure = loaded.Succeeded ? null : loaded.FailureReason;
 
         var scope = new ArchivalScopeResult();
         var owned = new List<ArchivalClauseObservation>();
@@ -121,25 +134,6 @@ public sealed class ArchivalAssessmentService
         if (state != ArchivalExecutionState.Complete) decided.Clear();
         decided.ExceptWith(undecided);
         return Build(profile, state, reason, identity, coverage, scope, owned, decided);
-    }
-
-    private static async Task<(byte[]?, ArchivalInputIdentity?)> Snapshot(Stream input, long limit, CancellationToken token)
-    {
-        if (input.Length > limit) return (null, null);
-        using var copy = new MemoryStream();
-        using var hash = SHA256.Create();
-        var buffer = new byte[81920];
-        int count;
-        while ((count = await input.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false)) != 0)
-        {
-            token.ThrowIfCancellationRequested();
-            if (count > limit - copy.Length) return (null, null);
-            hash.TransformBlock(buffer, 0, count, buffer, 0);
-            copy.Write(buffer, 0, count);
-        }
-        hash.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-        var digest = BitConverter.ToString(hash.Hash!).Replace("-", string.Empty).ToLowerInvariant();
-        return (copy.ToArray(), new ArchivalInputIdentity(copy.Length, digest));
     }
 
     private static ArchivalAssessmentReport Build(ArchivalInputProfile profile, ArchivalExecutionState state, string reason,

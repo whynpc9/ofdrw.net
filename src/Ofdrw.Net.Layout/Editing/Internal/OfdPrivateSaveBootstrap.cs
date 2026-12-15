@@ -72,9 +72,11 @@ internal sealed class OfdPrivateSaveBootstrap : IDisposable
     private readonly OfdOwnedNoopKernelIssuer kernel;
     private string? configuredInput, configuredOutput, configuredKeyword, configuredReplacement;
     private OfdPrivateSaveBootstrap(OfdOwnedJobTicket ticket, int identities, int pages, CancellationToken token)
-    { this.ticket = ticket; this.identities = identities; selectedPages = pages; preparationToken = token;
-      report = new OfdPrivateSaveResult();
-      kernel = OfdTextReplacer.CreatePrivateKernel(ticket); }
+    {
+        this.ticket = ticket; this.identities = identities; selectedPages = pages; preparationToken = token;
+        report = new OfdPrivateSaveResult();
+        kernel = OfdTextReplacer.CreatePrivateKernel(ticket);
+    }
 
     internal static OfdPrivateSaveBootstrap Create(long maxMaterializedBytes, int fontIdentityCount, int pageCount, CancellationToken token)
     {
@@ -95,6 +97,7 @@ internal sealed class OfdPrivateSaveBootstrap : IDisposable
         }
         catch { OfdOwnedSaveAuthority.Fail(ticket); throw; }
     }
+
     internal void Configure(string inputPath, string outputPath, string keyword, string replacement, CancellationToken token)
     {
         lock (sync)
@@ -115,28 +118,38 @@ internal sealed class OfdPrivateSaveBootstrap : IDisposable
             catch { Fail(); throw; }
         }
     }
+
     internal void AdmitConfiguredString(string value, CancellationToken token)
     {
         lock (sync) { try { Check(token); OfdOwnedSaveAuthority.AdmitBootstrapString(ticket, value, token); } catch { Fail(); throw; } }
     }
+
     internal void ReservePathDecomposition(int characters, CancellationToken token)
     {
         lock (sync)
         {
-            try { Check(token); OfdOwnedSaveAuthority.ReserveBootstrap(ticket, checked(4096L + 32L * (characters + 1L)), token);
-                OfdOwnedSaveAuthority.ReserveBootstrapWork(ticket, 2L * characters, token); }
+            try
+            {
+                Check(token); OfdOwnedSaveAuthority.ReserveBootstrap(ticket, checked(4096L + 32L * (characters + 1L)), token);
+                OfdOwnedSaveAuthority.ReserveBootstrapWork(ticket, 2L * characters, token);
+            }
             catch { Fail(); throw; }
         }
     }
+
     internal void ReservePathLookup(int characters, int previousLinks, CancellationToken token)
     {
         lock (sync)
         {
-            try { Check(token); OfdOwnedSaveAuthority.ReserveBootstrap(ticket, checked(1024L + 4L * (characters + 32_768L)), token);
-                OfdOwnedSaveAuthority.ReserveBootstrapWork(ticket, checked(2L * characters * (previousLinks + 2L)), token); }
+            try
+            {
+                Check(token); OfdOwnedSaveAuthority.ReserveBootstrap(ticket, checked(1024L + 4L * (characters + 32_768L)), token);
+                OfdOwnedSaveAuthority.ReserveBootstrapWork(ticket, checked(2L * characters * (previousLinks + 2L)), token);
+            }
             catch { Fail(); throw; }
         }
     }
+
     internal void RequireDistinctCanonicalPaths(string input, string output, CancellationToken token)
     {
         lock (sync)
@@ -151,6 +164,7 @@ internal sealed class OfdPrivateSaveBootstrap : IDisposable
             catch { Fail(); throw; }
         }
     }
+
     internal void ReserveHostConstruction(int exactIdentityCount, CancellationToken token)
     {
         lock (sync)
@@ -167,6 +181,7 @@ internal sealed class OfdPrivateSaveBootstrap : IDisposable
             catch { Fail(); throw; }
         }
     }
+
     internal void RegisterHost(OfdPrivateGeometryHost actualFacade, OfdOwnedGlyphGeometryHost actualHost)
     {
         lock (sync)
@@ -183,6 +198,7 @@ internal sealed class OfdPrivateSaveBootstrap : IDisposable
             catch { Fail(); throw; }
         }
     }
+
     internal Task<OfdPrivateSaveResult> ExecuteAsync(OfdPrivateGeometryHost exactFacade, string inputPath,
         string outputPath, string keyword, string replacement, int[]? pages, CancellationToken token)
     {
@@ -203,13 +219,14 @@ internal sealed class OfdPrivateSaveBootstrap : IDisposable
             catch { Fail(); throw; }
         }
     }
+
     private async Task<OfdPrivateSaveResult> ExecuteCoreAsync(string inputPath, string outputPath,
         string keyword, string replacement, int[]? pages, CancellationToken token)
     {
         OfdOwnedInputRead? initial = null; OfdOwnedInputSnapshot? original = null;
         OfdTextReplacementOperation? operation = null; OfdOwnedWrittenSpool? written = null;
         OfdActualReadback? actualRead = null; OfdVerifiedReadback? verified = null;
-        OfdOwnedGeometryExpectation? expectation = null; OfdPrivateAtomicBridge? atomic = null;
+        OfdOwnedGeometryExpectation? expectation = null; AtomicStageBridge? atomic = null;
         Exception? primary = null;
         try
         {
@@ -227,7 +244,7 @@ internal sealed class OfdPrivateSaveBootstrap : IDisposable
             if (!changed)
             {
                 var noop = compiled.Noop ?? throw new InvalidDataException("MissingActualNoopScope");
-                atomic = OfdPrivateAtomicBridge.CreateNoop(noop, original, outputPath, token);
+                atomic = AtomicStageBridge.CreateNoop(noop, original, outputPath, token);
             }
             else
             {
@@ -242,7 +259,7 @@ internal sealed class OfdPrivateSaveBootstrap : IDisposable
                 var stageScope = expectation.CompareActual(comparison, actual, addresses, token);
                 operation.Mark("ActualGeometryCompared");
                 CaptureStatistics("ActualGeometryCompared");
-                atomic = OfdPrivateAtomicBridge.Create(stageScope, written, original, outputPath, token);
+                atomic = AtomicStageBridge.Create(stageScope, written, original, outputPath, token);
             }
             // Report shells/arrays and any fallible local owner cleanup precede
             // the last input/source/token checks and the single real rename.
@@ -285,18 +302,22 @@ internal sealed class OfdPrivateSaveBootstrap : IDisposable
             if (primary is null) operation?.Dispose(); else DisposeAfterFailure(operation);
         }
     }
+
     private void Check(CancellationToken token)
     {
         preparationToken.ThrowIfCancellationRequested(); token.ThrowIfCancellationRequested();
         if (state is State.Failed or State.Disposed) throw new InvalidOperationException("PrivateSaveJobTerminal");
     }
+
     internal void RecordFailure(Exception primary)
     {
         Fail(); // actual terminal snapshot is copied before any callback or owner cleanup
         try { primary.Data["Ofdrw.TextReplacement.OwnedStatistics"] = report; } catch { }
     }
+
     private void CaptureStatistics(string stage)
         => report.Record(stage, OfdOwnedSaveAuthority.CaptureStatistics(ticket));
+
     private void Fail()
     {
         OfdOwnedSaveAuthority.Fail(ticket);
@@ -306,12 +327,15 @@ internal sealed class OfdPrivateSaveBootstrap : IDisposable
             state = State.Failed; CaptureStatistics("FailedBeforeCleanup");
         }
     }
+
     private void DisposePrecommit(IDisposable? value, ref Exception? first)
     {
         try { value?.Dispose(); }
         catch (Exception error) { Fail(); first ??= error; }
     }
+
     private static void DisposeAfterFailure(IDisposable? value) { try { value?.Dispose(); } catch { } }
+
     public void Dispose()
     {
         lock (sync)
@@ -325,11 +349,101 @@ internal sealed class OfdPrivateSaveBootstrap : IDisposable
     private static StringComparison PathComparison => System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows) ||
         System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX) ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-}
+    // Only the qualified Layout kernel can name the issuing parameters. CLI cannot
+    // inject a stage/file/stream/delegate or obtain any owner, path, claim or model.
+    private sealed class AtomicStageBridge : IDisposable
+    {
+        private readonly OfdOwnedStageScope? scope;
+        private readonly OfdOwnedNoopScope? noop;
+        private readonly OfdOwnedWrittenSpool? written;
+        private readonly OfdOwnedInputSnapshot original;
+        private readonly OfdOwnedAtomicStage stage;
+        private OfdVerifiedStage? verified;
+        private OfdOwnedNoopCopyClaim? noopCopy;
+        private OfdOwnedCommitClaim? commit;
+        private readonly object sync = new();
+        private enum Phase { Created, Copying, Copied, Claiming, Claimed, Committing, Committed, Failed, Disposed }
+        private Phase phase;
 
-internal static class OfdPrivateSaveWorker
-{
-    internal static Task<OfdPrivateSaveResult> ExecuteAsync(OfdPrivateSaveBootstrap bootstrap, OfdPrivateGeometryHost host,
-        string inputPath, string outputPath, string keyword, string replacement, int[]? pages, CancellationToken token)
-        => bootstrap.ExecuteAsync(host, inputPath, outputPath, keyword, replacement, pages, token);
+        private AtomicStageBridge(OfdOwnedStageScope scope, OfdOwnedWrittenSpool written,
+            OfdOwnedInputSnapshot original, OfdOwnedAtomicStage stage)
+        { this.scope = scope; this.written = written; this.original = original; this.stage = stage; }
+
+        private AtomicStageBridge(OfdOwnedNoopScope noop, OfdOwnedInputSnapshot original, OfdOwnedAtomicStage stage)
+        { this.noop = noop; this.original = original; this.stage = stage; }
+
+        internal static AtomicStageBridge CreateNoop(OfdOwnedNoopScope scope, OfdOwnedInputSnapshot actualOriginal,
+            string boundOutputPath, CancellationToken token)
+        {
+            var stage = OfdOwnedPackageSave.CreateStageNoop(scope, actualOriginal, boundOutputPath, token);
+            try { return new AtomicStageBridge(scope, actualOriginal, stage); }
+            catch { try { stage.Dispose(); } catch { } throw; }
+        }
+
+        internal static AtomicStageBridge Create(OfdOwnedStageScope scope, OfdOwnedWrittenSpool written,
+            OfdOwnedInputSnapshot original, string boundOutputPath, CancellationToken token)
+        {
+            var stage = OfdOwnedPackageSave.CreateAtomicStage(scope, boundOutputPath, token);
+            try { return new AtomicStageBridge(scope, written, original, stage); }
+            catch { try { stage.Dispose(); } catch { } throw; }
+        }
+
+        internal Task CopyAsync(CancellationToken token)
+        { lock (sync) { Require(Phase.Created); phase = Phase.Copying; } return CopyCoreAsync(token); }
+
+        private async Task CopyCoreAsync(CancellationToken token)
+        {
+            try
+            {
+                if (noop is not null)
+                {
+                    var proof = await OfdOwnedPackageSave.CopyActualSnapshotNoopAsync(noop, original, stage, token).ConfigureAwait(false);
+                    lock (sync) { Require(Phase.Copying); noopCopy = proof; phase = Phase.Copied; }
+                }
+                else
+                {
+                    var proof = await OfdOwnedPackageSave.CopyVerifiedOutputToStageAsync(scope!, written!, stage, token).ConfigureAwait(false);
+                    lock (sync) { Require(Phase.Copying); verified = proof; phase = Phase.Copied; }
+                }
+            }
+            catch { lock (sync) phase = Phase.Failed; throw; }
+        }
+
+        internal Task ClaimAsync(CancellationToken token)
+        { lock (sync) { Require(Phase.Copied); phase = Phase.Claiming; } return ClaimCoreAsync(token); }
+
+        private async Task ClaimCoreAsync(CancellationToken token)
+        {
+            try
+            {
+                var proof = noop is not null
+                    ? await OfdOwnedPackageSave.FinalizeCurrentInputAndSourceAsync(noop, original, noopCopy!, token).ConfigureAwait(false)
+                    : await OfdOwnedPackageSave.ValidateInputAndClaimCommitAsync(original, verified!, token).ConfigureAwait(false);
+                lock (sync) { Require(Phase.Claiming); commit = proof; phase = Phase.Claimed; }
+            }
+            catch { lock (sync) phase = Phase.Failed; throw; }
+        }
+
+        internal Task CommitAsync(CancellationToken token)
+        { lock (sync) { Require(Phase.Claimed); phase = Phase.Committing; } return CommitCoreAsync(token); }
+
+        private async Task CommitCoreAsync(CancellationToken token)
+        {
+            try
+            {
+                await OfdOwnedPackageSave.CommitActualStageAsync(commit!, stage, token).ConfigureAwait(false);
+                lock (sync) phase = Phase.Committed; // no post-rename check can fail a successful save
+            }
+            catch { lock (sync) phase = Phase.Failed; throw; }
+        }
+
+        private void Require(Phase expected)
+        { if (phase != expected) throw new InvalidOperationException("PrivateAtomicStageAlreadyConsumed"); }
+
+        public void Dispose()
+        {
+            lock (sync) { if (phase == Phase.Disposed) return; phase = Phase.Disposed; verified = null; noopCopy = null; commit = null; }
+            stage.Dispose();
+        }
+    }
 }
