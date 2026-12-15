@@ -1,12 +1,12 @@
 using System;
+using Ofdrw.Net.Core.IO;
 using Ofdrw.Net.Core.Models;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading;
-using System.Xml;
 using System.Xml.Linq;
+using Ofdrw.Net.Signatures.Internal;
 
 namespace Ofdrw.Net.Signatures.Signing;
 
@@ -54,7 +54,10 @@ internal static class OfdSignatureFileSelection
         var required = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "OFD.xml" };
         if (newSealPath is not null) required.Add(newSealPath);
         var documentPaths = ofd.Descendants().Where(e => e.Name.LocalName == "DocRoot")
-            .Select(e => Normalize(e.Value)).ToArray();
+            .Select(e => OfdSignaturePackagePaths.ResolveLocationOrThrow(
+                "OFD.xml", e.Value, entries.ContainsKey,
+                "Cannot prove scope for invalid or ambiguous DocRoot."))
+            .ToArray();
         if (documentPaths.Length == 0)
             throw new InvalidDataException("OFD.xml has no DocRoot for scope validation.");
         foreach (var path in documentPaths)
@@ -64,16 +67,16 @@ internal static class OfdSignatureFileSelection
             required.Add(path);
         }
         var directories = documentPaths
-            .Select(path => path.Substring(0, path.LastIndexOf('/') + 1)).ToArray();
-        var mutableAnnotations = FindMutableAnnotations(entries, documentPaths);
-        var mutableSignatureFiles = FindDeclaredSignatureFiles(entries, signaturesPath, newSignaturePath);
+            .Select(OfdSignaturePackagePaths.GetDirectoryPrefix).ToArray();
+        var mutableAnnotations = FindMutableAnnotations(entries, documentPaths, cancellationToken);
+        var mutableSignatureFiles = FindDeclaredSignatureFiles(entries, signaturesPath, newSignaturePath, cancellationToken);
         mutableSignatureFiles.Add(signaturesPath);
         foreach (var entry in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var path = entry.Key;
             if (!mutableAnnotations.Contains(path) && !mutableSignatureFiles.Contains(path) &&
-                (IsXmlCandidate(path, entry.Value) || directories.Any(dir =>
+                (OfdSignatureXml.IsXmlCandidate(path, entry.Value, cancellationToken) || directories.Any(dir =>
                      path.StartsWith(dir, StringComparison.OrdinalIgnoreCase))))
                 required.Add(path);
         }
@@ -89,28 +92,15 @@ internal static class OfdSignatureFileSelection
             cancellationToken.ThrowIfCancellationRequested();
             var path = pending.Dequeue();
             var bytes = entries[path];
-            XDocument document;
-            try
-            {
-                using var stream = new MemoryStream(bytes, writable: false);
-                using var reader = XmlReader.Create(stream, new XmlReaderSettings
-                {
-                    DtdProcessing = DtdProcessing.Prohibit,
-                    XmlResolver = null,
-                    MaxCharactersInDocument = 16 * 1024 * 1024
-                });
-                document = XDocument.Load(reader);
-            }
-            catch (Exception exception) when (exception is XmlException or InvalidOperationException)
-            {
-                throw new InvalidDataException(
-                    "Cannot prove document dependency closure for /" + path, exception);
-            }
+            var document = OfdSignatureXml.ParseOrThrow(
+                bytes, "Cannot prove document dependency closure for /" + path, LoadOptions.None, cancellationToken);
             foreach (var table in document.Root!.DescendantsAndSelf().Where(node =>
                          node.Name.LocalName is "PublicRes" or "DocumentRes"))
             {
                 if (string.IsNullOrWhiteSpace(table.Value) && !table.HasElements) continue;
-                var location = Resolve(path, table.Value.Trim());
+                var location = OfdSignaturePackagePaths.ResolveLocationOrThrow(
+                    path, table.Value.Trim(), entries.ContainsKey,
+                    "Cannot prove resource table dependency: /" + path);
                 if (!entries.ContainsKey(location))
                     throw new InvalidDataException("Cannot prove resource table dependency: /" + path);
                 required.Add(location);
@@ -123,8 +113,9 @@ internal static class OfdSignatureFileSelection
                              OfdReferenceCatalog.DocumentIndexDeclarations.Contains(node.Name.LocalName) && node.Name.LocalName != "Annotations"))
                 {
                     if (string.IsNullOrWhiteSpace(descriptor.Value) && !descriptor.HasElements) continue;
-                    var location = Resolve(path, descriptor.Value.Trim());
-                    if (descriptor.HasElements || location.Length == 0 || !entries.ContainsKey(location))
+                    if (descriptor.HasElements ||
+                        !OfdSignaturePackagePaths.TryResolveLocation(path, descriptor.Value.Trim(), entries.ContainsKey, out var location, out _) ||
+                        !entries.ContainsKey(location))
                         throw new InvalidDataException("Cannot prove XML descriptor dependency: /" + path);
                     required.Add(location);
                     if (xmlPaths.Add(location)) pending.Enqueue(location);
@@ -147,21 +138,35 @@ internal static class OfdSignatureFileSelection
                 {
                     var value = candidate.Trim();
                     if (value.Length == 0) continue;
-                    var resolved = Resolve(path, value);
-                    if (entries.TryGetValue(resolved, out var resolvedBytes))
+                    // Ordinary document text/attributes may hold arbitrary punctuation (e.g. "../.."),
+                    // so probe non-throwingly unless an existing entry collides ambiguously.
+                    if (OfdSignaturePackagePaths.TryResolveLocation(path, value, entries.ContainsKey, out var resolved, out var resolvedAmbiguous))
                     {
-                        required.Add(resolved);
-                        if (!mutableSignatureFiles.Contains(resolved) &&
-                            IsXmlCandidate(resolved, resolvedBytes) && xmlPaths.Add(resolved))
-                            pending.Enqueue(resolved);
+                        if (entries.TryGetValue(resolved, out var resolvedBytes))
+                        {
+                            required.Add(resolved);
+                            if (!mutableSignatureFiles.Contains(resolved) &&
+                                OfdSignatureXml.IsXmlCandidate(resolved, resolvedBytes, cancellationToken) && xmlPaths.Add(resolved))
+                                pending.Enqueue(resolved);
+                        }
                     }
-                    var fromRoot = Normalize(value);
-                    if (entries.TryGetValue(fromRoot, out var rootBytes))
+                    else if (resolvedAmbiguous)
                     {
-                        required.Add(fromRoot);
-                        if (!mutableSignatureFiles.Contains(fromRoot) &&
-                            IsXmlCandidate(fromRoot, rootBytes) && xmlPaths.Add(fromRoot))
-                            pending.Enqueue(fromRoot);
+                        throw new InvalidDataException("Cannot prove ambiguous package dependency: /" + path + " -> " + value);
+                    }
+                    if (OfdSignaturePackagePaths.TryResolveLocation(string.Empty, value, entries.ContainsKey, out var fromRoot, out var rootAmbiguous))
+                    {
+                        if (entries.TryGetValue(fromRoot, out var rootBytes))
+                        {
+                            required.Add(fromRoot);
+                            if (!mutableSignatureFiles.Contains(fromRoot) &&
+                                OfdSignatureXml.IsXmlCandidate(fromRoot, rootBytes, cancellationToken) && xmlPaths.Add(fromRoot))
+                                pending.Enqueue(fromRoot);
+                        }
+                    }
+                    else if (rootAmbiguous)
+                    {
+                        throw new InvalidDataException("Cannot prove ambiguous package dependency: /" + path + " -> " + value);
                     }
                 }
             }
@@ -170,7 +175,9 @@ internal static class OfdSignatureFileSelection
             {
                 var baseLoc = page.Attribute("BaseLoc")?.Value;
                 if (string.IsNullOrWhiteSpace(baseLoc)) continue;
-                var pagePath = Resolve(path, baseLoc!);
+                var pagePath = OfdSignaturePackagePaths.ResolveLocationOrThrow(
+                    path, baseLoc, entries.ContainsKey,
+                    "Cannot prove page dependency: /" + path + " -> " + baseLoc);
                 if (!entries.ContainsKey(pagePath))
                     throw new InvalidDataException("Cannot prove page dependency: /" + path + " -> " + baseLoc);
                 required.Add(pagePath);
@@ -191,26 +198,29 @@ internal static class OfdSignatureFileSelection
     }
 
     private static HashSet<string> FindDeclaredSignatureFiles(
-        IReadOnlyDictionary<string, byte[]> entries, string signaturesPath, string newSignaturePath)
+        IReadOnlyDictionary<string, byte[]> entries, string signaturesPath, string newSignaturePath,
+        CancellationToken cancellationToken)
     {
         var optional = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!entries.TryGetValue(signaturesPath, out var listBytes)) return optional;
-        var list = ParseDependencyXml(listBytes, signaturesPath);
+        var list = OfdSignatureXml.ParseOrThrow(
+            listBytes, "Cannot prove document dependency closure for /" + signaturesPath, LoadOptions.None, cancellationToken);
         foreach (var record in list.Root!.Elements().Where(node => node.Name.LocalName == "Signature"))
         {
             var baseLoc = record.Attribute("BaseLoc")?.Value;
-            if (string.IsNullOrWhiteSpace(baseLoc))
+            if (string.IsNullOrWhiteSpace(baseLoc) ||
+                !OfdSignaturePackagePaths.TryResolveLocation(signaturesPath, baseLoc, entries.ContainsKey, out var signaturePath, out _))
                 throw new InvalidDataException("Cannot prove declared signature location in /" + signaturesPath);
-            var signaturePath = Resolve(signaturesPath, baseLoc!);
             if (string.Equals(signaturePath, newSignaturePath, StringComparison.OrdinalIgnoreCase)) continue;
             if (!entries.TryGetValue(signaturePath, out var signatureBytes))
                 throw new InvalidDataException("Cannot prove declared signature: /" + signaturePath);
-            var signature = ParseDependencyXml(signatureBytes, signaturePath);
+            var signature = OfdSignatureXml.ParseOrThrow(
+                signatureBytes, "Cannot prove document dependency closure for /" + signaturePath, LoadOptions.None, cancellationToken);
             var valueLoc = signature.Descendants()
                 .FirstOrDefault(node => node.Name.LocalName == "SignedValue")?.Value;
-            if (string.IsNullOrWhiteSpace(valueLoc))
+            if (string.IsNullOrWhiteSpace(valueLoc) ||
+                !OfdSignaturePackagePaths.TryResolveLocation(signaturePath, valueLoc!.Trim(), entries.ContainsKey, out var valuePath, out _))
                 throw new InvalidDataException("Cannot prove SignedValue in /" + signaturePath);
-            var valuePath = Resolve(signaturePath, valueLoc!.Trim());
             if (!entries.ContainsKey(valuePath))
                 throw new InvalidDataException("Cannot prove SignedValue: /" + valuePath);
             optional.Add(signaturePath);
@@ -234,23 +244,25 @@ internal static class OfdSignatureFileSelection
             else if (node.Name.LocalName == "Font")
                 file = node.Elements().FirstOrDefault(child => child.Name.LocalName == "FontFile")?.Value;
             if (string.IsNullOrWhiteSpace(file)) continue;
-            var location = string.IsNullOrWhiteSpace(baseLocation) || file!.StartsWith("/", StringComparison.Ordinal)
-                ? file!
-                : baseLocation!.TrimEnd('/') + "/" + file.TrimStart('/');
-            var resolved = Resolve(resourceXmlPath, location);
-            if (resolved.Length == 0 || !entries.ContainsKey(resolved))
+            var location = OfdPackagePath.ComposeResourceReference(baseLocation, file!);
+            var resolved = OfdSignaturePackagePaths.ResolveLocationOrThrow(
+                resourceXmlPath, location, entries.ContainsKey,
+                "Cannot prove resource dependency: /" + resourceXmlPath + " -> " + location);
+            if (!entries.ContainsKey(resolved))
                 throw new InvalidDataException("Cannot prove resource dependency: /" + resourceXmlPath + " -> " + location);
             required.Add(resolved);
         }
     }
 
     private static HashSet<string> FindMutableAnnotations(
-        IReadOnlyDictionary<string, byte[]> entries, IEnumerable<string> documentPaths)
+        IReadOnlyDictionary<string, byte[]> entries, IEnumerable<string> documentPaths,
+        CancellationToken cancellationToken)
     {
         var optional = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var documentPath in documentPaths)
         {
-            var document = ParseDependencyXml(entries[documentPath], documentPath);
+            var document = OfdSignatureXml.ParseOrThrow(
+                entries[documentPath], "Cannot prove document dependency closure for /" + documentPath, LoadOptions.None, cancellationToken);
             var ns = document.Root!.Name.Namespace;
             var pageIds = new HashSet<string>(document.Root.Descendants(ns + "Pages")
                 .Elements(ns + "Page").Select(page => page.Attribute("ID")?.Value)
@@ -261,10 +273,13 @@ internal static class OfdSignatureFileSelection
                     declaration.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
                     string.IsNullOrWhiteSpace(declaration.Value))
                     throw new InvalidDataException("Cannot prove annotation index location in /" + documentPath);
-                var indexPath = Resolve(documentPath, declaration.Value.Trim());
+                var indexPath = OfdSignaturePackagePaths.ResolveLocationOrThrow(
+                    documentPath, declaration.Value.Trim(), entries.ContainsKey,
+                    "Cannot prove annotation index location in /" + documentPath);
                 if (!entries.TryGetValue(indexPath, out var indexBytes))
                     throw new InvalidDataException("Cannot prove annotation index: /" + indexPath);
-                var index = ParseDependencyXml(indexBytes, indexPath);
+                var index = OfdSignatureXml.ParseOrThrow(
+                    indexBytes, "Cannot prove document dependency closure for /" + indexPath, LoadOptions.None, cancellationToken);
                 if (index.Root?.Name != ns + "Annotations")
                     throw new InvalidDataException("Cannot prove annotation index structure: /" + indexPath);
                 if (index.Root.Elements().Any(node => node.Name != ns + "Page"))
@@ -279,71 +294,18 @@ internal static class OfdSignatureFileSelection
                         locations[0].Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
                         string.IsNullOrWhiteSpace(locations[0].Value))
                         throw new InvalidDataException("Cannot prove annotation record in /" + indexPath);
-                    var annotationPath = Resolve(indexPath, locations[0].Value.Trim());
+                    var annotationPath = OfdSignaturePackagePaths.ResolveLocationOrThrow(
+                        indexPath, locations[0].Value.Trim(), entries.ContainsKey,
+                        "Cannot prove annotation record in /" + indexPath);
                     if (!entries.TryGetValue(annotationPath, out var annotationBytes) ||
-                        ParseDependencyXml(annotationBytes, annotationPath).Root?.Name != ns + "PageAnnot")
+                        OfdSignatureXml.ParseOrThrow(
+                            annotationBytes, "Cannot prove document dependency closure for /" + annotationPath, LoadOptions.None, cancellationToken)
+                            .Root?.Name != ns + "PageAnnot")
                         throw new InvalidDataException("Cannot prove annotation record: /" + annotationPath);
                     optional.Add(annotationPath);
                 }
             }
         }
         return optional;
-    }
-
-    private static XDocument ParseDependencyXml(byte[] bytes, string path)
-    {
-        try
-        {
-            using var stream = new MemoryStream(bytes, writable: false);
-            using var reader = XmlReader.Create(stream, new XmlReaderSettings
-            {
-                DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver = null,
-                MaxCharactersInDocument = 16 * 1024 * 1024
-            });
-            return XDocument.Load(reader);
-        }
-        catch (Exception exception) when (exception is XmlException or InvalidOperationException)
-        {
-            throw new InvalidDataException("Cannot prove document dependency closure for /" + path, exception);
-        }
-    }
-
-    private static bool IsXmlCandidate(string path, byte[] bytes)
-    {
-        if (path.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)) return true;
-        var offset = 0;
-        if (bytes.Length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf)
-            offset = 3;
-        else if (bytes.Length >= 2 &&
-                 ((bytes[0] == 0xff && bytes[1] == 0xfe) ||
-                  (bytes[0] == 0xfe && bytes[1] == 0xff)))
-            return true;
-        while (offset < bytes.Length &&
-               (bytes[offset] == ' ' || bytes[offset] == '\t' ||
-                bytes[offset] == '\r' || bytes[offset] == '\n')) offset++;
-        return offset < bytes.Length && bytes[offset] == '<';
-    }
-
-    private static string Resolve(string containingPath, string value)
-    {
-        if (value.StartsWith("/", StringComparison.Ordinal)) return Normalize(value);
-        var slash = containingPath.LastIndexOf('/');
-        return Normalize((slash < 0 ? string.Empty : containingPath.Substring(0, slash + 1)) + value);
-    }
-
-    private static string Normalize(string value)
-    {
-        var parts = new List<string>();
-        foreach (var part in value.Replace('\\', '/').TrimStart('/').Split('/'))
-        {
-            if (part == "..")
-            {
-                if (parts.Count == 0) return string.Empty;
-                parts.RemoveAt(parts.Count - 1);
-            }
-            else if (part.Length > 0 && part != ".") parts.Add(part);
-        }
-        return string.Join("/", parts);
     }
 }

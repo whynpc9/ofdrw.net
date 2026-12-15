@@ -4,9 +4,9 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
-using System.Xml;
 using System.Xml.Linq;
-using Ofdrw.Net.Core.IO;
+using Ofdrw.Net.Core.Models;
+using Ofdrw.Net.Signatures.Internal;
 
 namespace Ofdrw.Net.Signatures.Signing;
 
@@ -60,10 +60,13 @@ public sealed partial class OfdSignatureService
         var roots = documentBody.Elements().Where(node => node.Name.LocalName == "DocRoot").ToArray();
         if (roots.Length != 1 || string.IsNullOrWhiteSpace(roots[0].Value))
             throw new InvalidDataException("Stamp appearance requires exactly one DocRoot.");
-        var documentPath = OfdPackagePath.Resolve("OFD.xml", roots[0].Value.Trim());
+        var documentPath = OfdSignaturePackagePaths.ResolveLocationOrThrow(
+            "OFD.xml", roots[0].Value.Trim(), entries.ContainsKey,
+            "Stamp appearance DocRoot leaves the package root or is ambiguous.");
         if (!entries.TryGetValue(documentPath, out var documentBytes))
             throw new InvalidDataException("Stamp appearance Document.xml is missing.");
-        var document = ParseStampXml(documentBytes, documentPath);
+        var document = OfdSignatureXml.ParseOrThrow(
+            documentBytes, "Cannot parse stamp appearance page metadata: /" + documentPath, LoadOptions.None, token);
         var documentRoot = document.Root;
         if (documentRoot?.Name.LocalName != "Document")
             throw new InvalidDataException("Stamp appearance requires a Document root.");
@@ -85,10 +88,13 @@ public sealed partial class OfdSignatureService
             var baseLoc = node.Attribute("BaseLoc")?.Value?.Trim();
             if (string.IsNullOrWhiteSpace(id) || !ids.Add(id!) || string.IsNullOrWhiteSpace(baseLoc))
                 throw new InvalidDataException("Stamp appearance page has a missing or duplicate ID/BaseLoc.");
-            var pagePath = OfdPackagePath.Resolve(documentPath, baseLoc!);
+            var pagePath = OfdSignaturePackagePaths.ResolveLocationOrThrow(
+                documentPath, baseLoc, entries.ContainsKey,
+                "Stamp appearance page BaseLoc leaves the package root or is ambiguous.");
             if (!entries.TryGetValue(pagePath, out var pageBytes))
                 throw new InvalidDataException("Stamp appearance page entry is missing: /" + pagePath);
-            var page = ParseStampXml(pageBytes, pagePath);
+            var page = OfdSignatureXml.ParseOrThrow(
+                pageBytes, "Cannot parse stamp appearance page metadata: /" + pagePath, LoadOptions.None, token);
             if (page.Root?.Name.LocalName != "Page")
                 throw new InvalidDataException("Stamp appearance requires a Page root: /" + pagePath);
             var pageNs = page.Root.Name.Namespace;
@@ -182,38 +188,11 @@ public sealed partial class OfdSignatureService
 
     private static StampBox ParseStampBox(string? text, string field)
     {
-        var values = text?.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-        if (values is null || values.Length != 4)
+        if (!OfdBoxParser.TryParse(text, out var parsed))
             throw new InvalidDataException(field + " must contain four finite numbers.");
-        var numbers = new double[4];
-        for (var index = 0; index < 4; index++)
-        {
-            if (!double.TryParse(values[index], NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out numbers[index]))
-                throw new InvalidDataException(field + " must contain four finite numbers.");
-        }
-        var box = new StampBox(numbers[0], numbers[1], numbers[2], numbers[3]);
+        var box = new StampBox(parsed.x, parsed.y, parsed.w, parsed.h);
         EnsureStampBox(box, field);
         return box;
-    }
-
-    private static XDocument ParseStampXml(byte[] bytes, string path)
-    {
-        try
-        {
-            using var stream = new MemoryStream(bytes, writable: false);
-            using var reader = XmlReader.Create(stream, new XmlReaderSettings
-            {
-                DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver = null,
-                MaxCharactersInDocument = 16 * 1024 * 1024
-            });
-            return XDocument.Load(reader);
-        }
-        catch (Exception error) when (error is XmlException or InvalidOperationException)
-        {
-            throw new InvalidDataException("Cannot parse stamp appearance page metadata: /" + path, error);
-        }
     }
 
     private static void EnsureStampBox(StampBox box, string field)

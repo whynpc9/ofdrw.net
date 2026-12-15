@@ -30,4 +30,22 @@ public sealed class OfdPackagePathTests
         var error = Assert.Throws<InvalidDataException>(() => OfdPackagePath.Resolve(containingEntry, reference));
         Assert.Equal("Package reference escapes the OFD root.", error.Message);
     }
+
+    [Theory]
+    [InlineData(null, "Fonts/a.ttf", "Fonts/a.ttf")]
+    [InlineData("", "Fonts/a.ttf", "Fonts/a.ttf")]
+    [InlineData("   ", "Fonts/a.ttf", "Fonts/a.ttf")]
+    [InlineData("Res", "Fonts/a.ttf", "Res/Fonts/a.ttf")]
+    [InlineData("Res/", "Fonts/a.ttf", "Res/Fonts/a.ttf")]
+    [InlineData("Res", "/Doc_0/Res/Fonts/a.ttf", "/Doc_0/Res/Fonts/a.ttf")]
+    [InlineData("Res", " /Res/f.ttf", "Res/ /Res/f.ttf")]
+    [InlineData("Res", @"\Res\f.ttf", @"Res/\Res\f.ttf")]
+    [InlineData(" Res ", "Fonts/a.ttf", " Res /Fonts/a.ttf")]
+    public void ComposesResourceReferencesPreservingReaderSemantics(
+        string? baseLocation,
+        string file,
+        string expected)
+    {
+        Assert.Equal(expected, OfdPackagePath.ComposeResourceReference(baseLocation, file));
+    }
 }

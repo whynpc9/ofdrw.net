@@ -37,6 +37,13 @@ internal static class OfdPackagePath
         return true;
     }
 
+    internal static string ComposeResourceReference(string? baseLocation, string file)
+    {
+        return string.IsNullOrWhiteSpace(baseLocation) || file.StartsWith("/", StringComparison.Ordinal)
+            ? file
+            : baseLocation!.TrimEnd('/') + "/" + file;
+    }
+
     internal static string GetDirectory(string entry)
     {
         var index = entry.LastIndexOf('/');
