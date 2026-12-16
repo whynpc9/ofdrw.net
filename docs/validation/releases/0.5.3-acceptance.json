@@ -1,0 +1,61 @@
+{
+  "status": "accepted",
+  "package_version": "0.5.3",
+  "source_fingerprint": "7d5bc0a57927ed26a9d74702db9963182547a4005db71930253501c5789eb5a3",
+  "sample": "e2e/Ofdrw.Net.Converter.Docx.E2E/testdata/generated-layout.docx",
+  "sample_sha256": "17bea68d57776b02e5c68c8915de11b42087809d5310f8fafcbb003db08d7bb6",
+  "conversion_mode": "native",
+  "view_chain": "DOCX -> native OFD -> PDF -> macOS Preview",
+  "native_ofd_sha256": "6e1470f684d8c47ef79e1022e72e5c613c4ab7dd34ff05101ea6b23cd69f64b3",
+  "preview_pdf_sha256": "6ce0fb36409d916e11178a640a85423ebe0fbe248662c33d6758cb3416136873",
+  "checked_pages": [
+    1,
+    2
+  ],
+  "default_conversion_mode": "default",
+  "default_view_chain": "DOCX -> default OFD -> PDF -> macOS Preview",
+  "default_ofd_sha256": "d5ffa3897899c7aad1870f32500a0fcd469933cb794c038de03daf034374ccca",
+  "default_preview_pdf_sha256": "4157169532fda9e855aadcc68e45fc8509116c44f2fc9c8db275df9f9f2e36f5",
+  "default_checked_pages": [
+    1,
+    2
+  ],
+  "reviewer": "gpt-6.1-terra (High reasoning; AI visual reviewer)",
+  "reviewed_at": "2026-12-16T09:44:13+08:00",
+  "open_findings": [],
+  "environment": "macOS 26.6.2 (25G83), Preview.app, Poppler at 144 DPI",
+  "notes": "Preview and PNG were each reviewed page by page. Checked typography, localized emphasis, table layout, pagination, and absence of clipping, overlaps or unexpected blank pages.",
+  "producer_source_sha": "f42d2719fe5e2f8b8045eb7e5155c3fe8de1dc79",
+  "evidence_root": "artifacts/release-0.5.3/",
+  "release_profile": {
+    "id": "cn-en-physical-cjk-400-700-v1",
+    "fonts_sha256": {
+      "NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
+      "Ofdrw-CI-NotoSansCJKsc-Bold.ttf": "647a6e375c5a0d8958111173d7b7cec5237e0784cc4490663e43834dfff491be",
+      "Ofdrw-CI-NotoSansCJKsc-Regular.ttf": "3012a9b63f5eca3e3b38f23a1be5ed504675e394abf8e7a4fa981506582c04aa"
+    },
+    "options": {
+      "NativeEmbeddedBoldBehavior": "Throw",
+      "UseInstalledMicrosoftOfficeFonts": false,
+      "FontFallbackFamilies": [
+        "Noto Sans CJK SC",
+        "Noto Sans"
+      ]
+    },
+    "functional_result": "Both OFD/PDF modes preserved the same 189 non-whitespace characters, with no duplicated text and matching sample Regular/Bold glyph outlines."
+  },
+  "known_limitations": [
+    "Visual acceptance covers the four fixed-sample pages in this record.",
+    "Preview Find, raw Unicode Copy, and PDF text selection geometry were outside this review."
+  ],
+  "evidence_sha256": {
+    "feed/package-manifest.json": "1ca59e6eeec9efcd845b90ecbd005dc17bc31268b130b2178db371c59b7c6d20",
+    "profile-check.json": "ce955ec31cb5eaf9f8923715dc53b9e1aaa45db77bd82fc126b1567b12dc4218",
+    "consumer-identities.json": "cdcff67cec94272d0aae3c62743ab8f46f57495211369cef40512ff2b87e18f5",
+    "visual-sha256.txt": "8e4233b985731620808891248cc3604db9a817608578371b8a313d93b90b695e",
+    "png/font-native-1.png": "389b6f4c75e89a02a42905927908dcfeb44ba83c90793a577e41bb0b69deb1ff",
+    "png/font-native-2.png": "7d9ebcc94bd2d1378cc13116c73abb8c3b87e6c3f0041f4d415ac974d1f666d4",
+    "png/font-default-1.png": "389b6f4c75e89a02a42905927908dcfeb44ba83c90793a577e41bb0b69deb1ff",
+    "png/font-default-2.png": "7d9ebcc94bd2d1378cc13116c73abb8c3b87e6c3f0041f4d415ac974d1f666d4"
+  }
+}
