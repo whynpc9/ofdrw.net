@@ -15,14 +15,14 @@ Ofdrw.Net 是一套面向 .NET 的 OFD 开发工具，包含 SDK 和 `ofdrw` 命
 
 ## 安装
 
-以下命令安装 **0.5.2**。
+以下命令安装 **0.5.3**。
 
 ```sh
 # 在 .NET 项目中使用 DOCX、PDF 和 SVG 转换
-dotnet add package Ofdrw.Net.Converter --version 0.5.2
+dotnet add package Ofdrw.Net.Converter --version 0.5.3
 
 # 安装命令行工具，需要 .NET 10
-dotnet tool install --global Ofdrw.Net.Cli --version 0.5.2
+dotnet tool install --global Ofdrw.Net.Cli --version 0.5.3
 ```
 
 普通 SDK 包（包括 Archival 和 Medical）面向 `netstandard2.0` / `netstandard2.1`。同系列包使用精确的同批版本依赖，升级时请将项目中的 `Ofdrw.Net.*` 包一起升级。
@@ -65,7 +65,7 @@ DOCX 转换默认使用 **Native** 模式，直接从 OpenXML 保留原文，不
 - **只读评估**：按条款检查现有 OFD-H 文件，并给出通过、失败、未知或不适用的结果及原因。
 
 ```sh
-dotnet add package Ofdrw.Net.Medical --version 0.5.2
+dotnet add package Ofdrw.Net.Medical --version 0.5.3
 ```
 
 普通 DOCX 转换仍生成普通 OFD；需要 OFD-H 时，应通过 `MedicalDocumentProfile` 显式应用写出配置。该包提供实现辅助和检查信息，不签发标准符合性结论，也不验证签名的密码学有效性。用法和限制见[电子病历 OFD-H 指南](https://whynpc9.github.io/ofdrw.net/guides/medical-ofd-h/)。
@@ -94,7 +94,7 @@ python3 scripts/check-repository-storage.py
 
 ## 版本与项目资料
 
-- [0.5.2 发布说明](https://whynpc9.github.io/ofdrw.net/releases/052/)与[已知问题](https://whynpc9.github.io/ofdrw.net/troubleshooting/known-issues/)
+- [0.5.3 发布说明](https://whynpc9.github.io/ofdrw.net/releases/053/)与[已知问题](https://whynpc9.github.io/ofdrw.net/troubleshooting/known-issues/)
 - [项目路线图](https://github.com/whynpc9/ofdrw.net/blob/main/docs/engineering/roadmap.md)
 - [验收资料](https://github.com/whynpc9/ofdrw.net/tree/main/docs/validation/)与[必要证据](https://github.com/whynpc9/ofdrw.net/tree/main/docs/evidence/)
 

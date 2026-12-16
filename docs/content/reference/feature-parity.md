@@ -6,7 +6,7 @@ sidebar:
   label: "功能对照"
 ---
 
-维护基线为 `0.5.2` 产品标签源码。本版变更见[0.5.2 发布说明](/releases/052/)；[0.5.0 发布说明](/releases/050/)保留 0.5.0 版的交付范围。骑缝章修复及其验收范围见[0.3.1 发布说明](/releases/031/)，先前交付能力见[0.3.0 发布说明](/releases/030/)和[0.2.0 发布说明](/releases/020/)。Preview Find 和原始 Unicode Copy 的限制仍适用。
+维护基线为 `0.5.3` 产品标签源码。本版变更见[0.5.3 发布说明](/releases/053/)；[0.5.0 发布说明](/releases/050/)保留 0.5.0 版的交付范围。骑缝章修复及其验收范围见[0.3.1 发布说明](/releases/031/)，先前交付能力见[0.3.0 发布说明](/releases/030/)和[0.2.0 发布说明](/releases/020/)。Preview Find 和原始 Unicode Copy 的限制仍适用。
 
 本表描述有限实现；逐入口/出口、输入语义与失败策略见[能力契约](https://whynpc9.github.io/ofdrw.net/reference/capability-contract-v12/)。功能已实现、实际视觉通过、互操作和公开发布是不同结论；不构成 GB/T 33190 或密码应用规范认证。状态中的“已支持”仅限所列 API/输入，“部分支持”保留明确拒绝和未验证范围，“扩展点”需要调用方提供实现。
 
@@ -31,7 +31,7 @@ sidebar:
 | HTML 导出 | 转换模块覆盖 HTML 方向 | `OfdToHtmlConverter` 与 `ofd-to-html` CLI：有界、自包含静态 SVG 页面、严格预检 | **部分支持**；首版源码及测试入口已存在；外来复杂图元及各出口分别验收，见[教程](https://whynpc9.github.io/ofdrw.net/guides/html-preview/)与[契约](https://whynpc9.github.io/ofdrw.net/reference/capability-contract-v12/) |
 | OFD-A 归档检查与原件保护 | `ofdrw-archive` | 有限只读 archive preflight；自 0.5.0 起，可选 `Ofdrw.Net.Archival` 按声明、输入范围、105 个条款及执行状态分维度评估；改变内容的通用入口拒绝原始 OFD-A，可用 `OfdOrdinaryDerivation` / `derive-ofd` 显式派生普通 OFD | **部分支持**；结构/有限预检不代表档案合规或认证，Archival 不生成 OFD-A；派生副本不继承归档结论或签名效力。见[预检契约](https://whynpc9.github.io/ofdrw.net/guides/archival-preflight/)、[归档评估](https://whynpc9.github.io/ofdrw.net/guides/archival-assessment/)与[文档工具](https://whynpc9.github.io/ofdrw.net/guides/document-tools/) |
 | OFD-H 电子病历（GB/T 48666-2026） | 未见独立模块 | 自 0.5.0 起，可选 `Ofdrw.Net.Medical` 提供 OFD-H 写出 profile（DocType、`/2016` 命名空间、`Doc_0`、Deflate、线性化顺序、7.3 元数据）与只读分条款评估（MH-001～MH-016，并按继承账本解释 GB/T 42133 评估） | **部分支持**；不签发符合性结论，不验证签名密码学有效性，医疗流程（组合重签、附件跳转、版本、双层扫描件）未实现，见[电子病历 OFD-H](https://whynpc9.github.io/ofdrw.net/guides/medical-ofd-h/) |
-| 文本提取 | 上游提供文字抽取 | 页面和模板文本提取，API 与 CLI | **已支持** |
+| 文本提取 | 上游提供文字抽取 | 页面和模板文本提取，API 与 CLI；0.5.3 增加页面文字明细与自定义标引读取 API | **已支持** |
 | 关键词定位与替换 | 文本位置查询及文档工具 | 正文字面匹配、原嵌入字体字形/基线/advance/字形框证据；受限替换 API 与原子文件 CLI | **部分支持**；Regular 原字体、简单 scalar、水平正向与仅平移替换；模板/批注、复杂 shaping 和超出原区域的替换明确拒绝。见[教程](https://whynpc9.github.io/ofdrw.net/guides/keyword-replacement/)和[验收证据](https://github.com/whynpc9/ofdrw.net/blob/2489966c47833cb137fe33cdc4c3d2df60daec3a/docs/evidence/issue06-owned-save/README.md) |
 | 文档工具 | `ofdrw-tool` 提供合并、裁剪、重组、混合等 | 页重排、删除、裁剪、自包含合并；指定层文字/图片水印、按列表 Split、带模板/可见注释的 Mix、全部 DocBody 清签，API 与 CLI；自 0.5.0 起保护 OFD-A 原件并支持显式派生普通 OFD | **部分支持**；03 实现范围见[工具教程](https://whynpc9.github.io/ofdrw.net/guides/document-tools/)，复杂未知引用明确失败、共享资源保守保留；通用改变内容入口拒绝原始 OFD-A，但底层模型和原样写包不经过全部保护；附件已有逻辑移除与受限显式物理清理，见[附件教程](https://whynpc9.github.io/ofdrw.net/reference/core-model/)；视觉/review 状态见[03 证据](https://github.com/whynpc9/ofdrw.net/blob/2489966c47833cb137fe33cdc4c3d2df60daec3a/docs/evidence/document-tools/README.md) |
 | 数字签名 | `ofdrw-sign` | 标准签名目录/引用生成、签名值 provider、签名值 verifier | **扩展点** |
@@ -41,7 +41,7 @@ sidebar:
 | GM/T 0099 密码应用 / 可选加密扩展 | `ofdrw-crypto` | 核心能力标志仍 false；独立 `Crypto.Password` 保留私有 password v2，新增显式 Java 2.4.0 兼容的口令/SM2 证书同类多接收人及签名 `OFDEntries` 有限子集 | **核心未支持 / 可选有限扩展**；v2 有 scrypt/HMAC；标准子集的 Java 原生清单只证明路径，逐文件内容仅在本包的签名摘要扩展存在时可验；非通用 GM/T/厂商互认或生产 PKI，见[契约](https://whynpc9.github.io/ofdrw.net/reference/password-crypto/)及[R14 证据](https://github.com/whynpc9/ofdrw.net/blob/2489966c47833cb137fe33cdc4c3d2df60daec3a/docs/evidence/r14-standard-encryption/README.md) |
 | CLI/工具分发 | `ofdrw-tool` 及各模块工具 | 转换、SVG、PNG/JPEG 图片进出、文本提取/定位、归档预检、页面与附件管理、合并、签名验证的 .NET tool | **已支持** |
 | Graphics2D 兼容层 | `ofdrw-graphics2d` | Layout 公开 OfdGraphics/OfdPen/OfdBrush/OfdFont/OfdGraphicsPath/OfdMatrix，输出原生 PathObject/TextObject/ImageObject；R09 新增图片裁切和可配置线型、显式栅格矩形渐变/图片 tile | **部分支持**；04 原语绘图已实现，无 Skia 必需依赖；R09 的源与出口边界见[设计](https://github.com/whynpc9/ofdrw.net/blob/main/docs/architecture/r09-graphics-design.md)，外来原生图案仍不支持，外来原生渐变仅独立 SVG 接纳 M09 最小 profile（自 0.5.2 起），其他出口拒绝；19 已实现受限合作 producer 事件适配（不透明捕捉 SKCanvas，验收见独立证据）；05 已有有限 TrueType 子集实现，其他字体格式继续遵循[契约](https://whynpc9.github.io/ofdrw.net/reference/font-subset-and-reuse/) |
-| 兼容性与发布 | Maven 多模块、长期演进 | `netstandard2.0/2.1` SDK（含 Archival、Medical）+ `net10.0` CLI，0.5.2 默认打包 14 包并使用精确同批依赖，NuGet 包消费 E2E | **部分支持**；仓库采用 MIT 并附第三方声明；发布候选需通过同一批 NuGet 包的消费验证 |
+| 兼容性与发布 | Maven 多模块、长期演进 | `netstandard2.0/2.1` SDK（含 Archival、Medical）+ `net10.0` CLI，0.5.3 默认打包 14 包并使用精确同批依赖，NuGet 包消费 E2E | **部分支持**；仓库采用 MIT 并附第三方声明；发布候选需通过同一批 NuGet 包的消费验证 |
 
 ## 后续范围与验证
 
