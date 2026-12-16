@@ -47,3 +47,5 @@ CJK 来源 revision `f8d157532fbfaeda587e826d4cd5b21a49186f7c`、源 VF SHA-256 
 - 原始 Unicode 剪贴板 Copy 未完成验收；这不是已经证实的 Copy 缺陷，其他阅读器 Copy/Find 也未验证。
 
 历史失败见[本地独立验证](https://github.com/whynpc9/ofdrw.net/blob/2489966c47833cb137fe33cdc4c3d2df60daec3a/docs/validation/cn-en-release-local-validation.md)及[系统对照](https://github.com/whynpc9/ofdrw.net/blob/2489966c47833cb137fe33cdc4c3d2df60daec3a/docs/validation/cn-en-preview-control-2026-11-02.md)。后续产品候选仍须按[发布门禁](https://github.com/whynpc9/ofdrw.net/blob/main/docs/engineering/release-gates.md)重新绑定源码、包与真实页面；本配置不自动放行新版本。
+
+0.5.3 使用同一组固定 Regular/Bold 字体重新生成并检查显式 Native 和默认模式。两种模式均保留全部 189 个非空白源字符，实际 OFD 导出 PDF 各两页经 macOS Preview 检查。[0.5.3 验收记录](https://github.com/whynpc9/ofdrw.net/blob/v0.5.3/docs/validation/releases/0.5.3-acceptance.json) · [发布说明](/releases/053/)。

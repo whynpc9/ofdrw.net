@@ -19,7 +19,7 @@ Ofdrw.Net 用强类型模型表示页面、图层、文字游程、路径、图�
 安装 `Ofdrw.Net.Reader`：
 
 ```sh
-dotnet add package Ofdrw.Net.Reader --version 0.5.2
+dotnet add package Ofdrw.Net.Reader --version 0.5.3
 ```
 
 读取包并按页提取文字：
@@ -41,6 +41,10 @@ for (var index = 0; index < pages.Count; index++)
 ```
 
 `ExtractPages` 默认不包含模板文字；上面显式传入了 `includeTemplates: true`。文本根据文字对象及坐标重建，不保证恢复原始换行、空格或复杂页面的逻辑阅读顺序。
+
+### 文档、页面和自定义标引的明细
+
+自 0.5.3 起，`OfdReader.ListDocuments(package)` 返回包内各文档的描述，含创建和修改日期。使用 `CountDeclaredSignatureRecords(package)` 获取声明的签名记录数，验签仍走独立的签名验证入口。`OfdTextExtractor.ExtractPageDetails(package)` 返回页 ID、尺寸及带对象 ID 和坐标的文字明细。使用 `OfdCustomTagReader.Read(package)` 读取标引及其对象引用，包括解析状态和所引用文字。[CLI 机读指南](/guides/agent-data-access/)
 
 ## 写出修改后的文档
 

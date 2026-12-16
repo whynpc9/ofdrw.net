@@ -2,6 +2,8 @@
 
 本文件描述可重复执行的检查及其边界。
 
+**0.5.3 已发布。** 标签 `v0.5.3` 指向 `35584064f89f8343219102a26afacf63c10869a5`。[Q05 验收记录](../validation/releases/0.5.3-acceptance.json)绑定固定 DOCX 两种 Native 入口各两页。公开包、功能及实际视觉范围见[发布验收](../validation/0.5.3-publication-2026-12-16.md)。
+
 **0.5.2 已发布。** 标签 `v0.5.2` 指向 `c4859d0d684fd5d3a96d98334c62edbe5639e2a3`。[Q05 验收记录](../validation/releases/0.5.2-acceptance.json)绑定固定 DOCX 的显式 Native 与默认模式各两页。公开包和实际视觉范围见[发布验收](../validation/0.5.2-publication-2026-12-09.md)。
 
 **0.5.1 已发布。** 标签 `v0.5.1` 指向 `ab01d8711e0e37374925681798cf1bcf3b065e23`。[Q05 记录](../validation/releases/0.5.1-acceptance.json)绑定固定 DOCX 的显式 Native 与默认模式各两页。14 个公开包的签名、独立消费和视觉范围见[发布记录](../validation/0.5.1-publication-2026-11-24.md)。

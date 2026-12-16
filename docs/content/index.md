@@ -32,7 +32,7 @@ Ofdrw.Net 是 .NET OFD SDK 与命令行工具，支持文档生成、读取、�
 
 ## 当前版本与适用范围
 
-当前公开版本为 **0.5.2**。本版加入 OFD/OFD-H 机读 CLI、独立 SVG 原生渐变导出和 ZIP 条目 CRC-32 校验。详见[发布说明](/releases/052/)与[机读数据指南](/guides/agent-data-access/)。
+当前公开版本为 **0.5.3**。本版扩展 OFD Reader 查询 API，更新 PDF 导入与 DOCX DualLayer 回退，并统一转换命令的文件路径判定。详见[发布说明](/releases/053/)与[读取模型指南](/reference/core-model/)。
 
 从 0.4.0 或更早版本升级时，可在[已知问题与版本差异](https://whynpc9.github.io/ofdrw.net/troubleshooting/known-issues/)核对默认 `DocType`、OFD-A 编辑保护、严格字体嵌入、可选包及仍有效的限制。
 
